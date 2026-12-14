@@ -37,3 +37,8 @@ run-example: init-example
 
 build-example-apk: init-example
 	cd example && fvm flutter build apk --debug
+
+# The plugin's Kotlin built as an app builds it (which also writes the Gradle wrapper), then its
+# JVM unit tests. Needs JDK 17: the example's Gradle 8.14 refuses newer ones.
+test-android: build-example-apk
+	cd example/android && ./gradlew :wireguard_dart:testDebugUnitTest

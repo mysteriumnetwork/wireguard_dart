@@ -3,8 +3,9 @@
 A Flutter plugin to set up and control a VPN connection over a [WireGuard](https://www.wireguard.com/) tunnel.
 
 It embeds [WireGuard's own implementation for each OS](https://www.wireguard.com/embedding/) —
-WireGuardKit on Apple platforms, `com.wireguard.android:tunnel` on Android, and the official
-`tunnel.dll` service on Windows — so a host app needs no additional VPN dependency.
+WireGuardKit on Apple platforms, `com.wireguard.android:tunnel` on Android (built from source with
+one addition, see below), and the official `tunnel.dll` service on Windows — so a host app needs no
+additional VPN dependency.
 
 <p>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
@@ -17,12 +18,13 @@ WireGuardKit on Apple platforms, `com.wireguard.android:tunnel` on Android, and 
 | | Android | iOS | macOS | Windows | Linux |
 | --- | --- | --- | --- | --- | --- |
 | **Minimum version** | API 24 | 15.0 | 12.0 | 10 | — |
-| **Engine** | `com.wireguard.android:tunnel` | WireGuardKit | WireGuardKit | `tunnel.dll` + `wireguard.dll` | — |
+| **Engine** | `com.wireguard.android:tunnel` (from source) | WireGuardKit | WireGuardKit | `tunnel.dll` + `wireguard.dll` | — |
 | Connect / disconnect | ✅ | ✅ | ✅ | ✅ | ❌ |
 | Status stream | ✅ | ✅ | ✅ | ✅ | ❌ |
 | Key generation | ✅ | ✅ | ✅ | ✅ | ❌ |
 | Tunnel configuration check / removal | ✅ | ✅ | ✅ | ✅ | ❌ |
 | Tunnel statistics | ✅ | ✅ | ✅ | ✅ | ❌ |
+| Switch server in place | ✅ | ✅ | ✅ | ✅ | ❌ |
 | Notification permission helpers | ✅ | n/a | n/a | n/a | ❌ |
 
 Linux ships a stub plugin that answers only `getPlatformVersion`; every other method throws
@@ -78,6 +80,22 @@ await wireguard.disconnect();
 
 ### Android
 
+The WireGuard library is built from source and committed under `android/localmaven/`, a local
+Maven repository inside the plugin (coordinate `network.mysterium.wireguard:tunnel`), so the app
+has to expose that repository too, in `allprojects { repositories { … } }` of its root
+`android/build.gradle`:
+
+```groovy
+def wireguardDart = rootProject.findProject(':wireguard_dart')
+if (wireguardDart != null) {
+    maven { url = uri("${wireguardDart.projectDir}/localmaven") }
+}
+```
+
+It is the upstream library at the same tag with `GoBackend.setPeers` added, which `switchServer`
+needs; [`android/localmaven/PROVENANCE.md`](android/localmaven/PROVENANCE.md) records the source,
+the patch and the checksum, and `scripts/build_android_aar.sh` rebuilds it.
+
 The library manifest declares `android.permission.POST_NOTIFICATIONS`, needed for the foreground
 service notification on Android 13+ (API 33+). `connect()` does **not** hard-fail without it, but
 the tunnel notification will be invisible. Use the helpers to prompt:
@@ -105,8 +123,8 @@ class PacketTunnelProvider: WireGuardTunnelProvider {
 }
 ```
 
-Forwarding `handleAppMessage` is **required for tunnel statistics** — that is the channel the
-plugin queries.
+Forwarding `handleAppMessage` is **required for tunnel statistics and for `switchServer`** — that
+is the channel the plugin uses for both.
 
 The extension target also needs WireGuardKit itself, and how you supply it depends on whether the
 host app uses Swift Package Manager (the default since Flutter 3.44).
@@ -188,6 +206,53 @@ including the seconds + nanoseconds handshake fields. Notes worth knowing:
 - **Windows elevation.** Opening the adapter needs the same elevation `connect()` already
   requires.
 
+## Switching server in place
+
+`switchServer(cfg:)` gives a connected tunnel a new wg-quick configuration without taking the
+interface down. It is meant for a location change that lands on another server: the routes stay up,
+so traffic is held back for a moment instead of leaving by the device's own address.
+
+```dart
+final switched = await wireguard.switchServer(cfg: newConfig);
+if (!switched) {
+  // Not supported here: fall back to disconnect + connect.
+}
+```
+
+- **Result.** `true` once the new server has answered a handshake. `false` where the tunnel cannot
+  be moved in place: Linux, an Apple extension built against a WireGuardKit older than 0.7.0, or on
+  Android and Windows a new configuration whose `[Interface]` differs from the running one.
+  A move that was tried and failed throws — a `PlatformException`, or a `TimeoutException` when the
+  move and the handshake take longer than `timeout` (20 s by default). The tunnel may then carry
+  nothing, so disconnect or connect again.
+- **What changes.** On Apple platforms the extension replaces the WireGuard peers and leaves the
+  routes as they are, so nothing goes around the tunnel during the switch. The system network
+  settings are applied again only when the new configuration changes the addresses, DNS or MTU;
+  that takes the routes away for a moment (0.2 s measured on macOS), and puts the same routes back.
+  The status stays `connected` either way.
+- **Windows.** The plugin replaces the peers on the WireGuardNT adapter with
+  `WireGuardSetConfiguration`. The tunnel service, the adapter and its addresses, DNS and routes
+  are not touched, and the driver finds its own way to the new server past the tunnel's routes.
+  Only the `[Peer]` is applied, which is why a configuration with another `[Interface]` answers
+  `false`. The endpoint has to be an IP address.
+- **Android.** The plugin hands the new peers to the running wireguard-go device
+  (`GoBackend.setPeers`, which the stock library lacks: it takes the tunnel down and up again for
+  any change). The VPN interface Android gave the app, its routes, DNS and the sockets the
+  `VpnService` protects stay as they are. As on Windows, only the `[Peer]` is applied, so a
+  configuration with another `[Interface]` answers `false`.
+- **Routes.** They stay those of the configuration the tunnel was started with. An address only
+  the new configuration leaves out of `AllowedIPs` still enters the tunnel and is dropped there;
+  one only the old configuration left out stays outside the tunnel.
+- **Handshake.** WireGuard starts a handshake when it has something to send. A configuration with
+  `PersistentKeepalive` starts one as soon as it is applied; without it the first outgoing packet
+  does.
+- **Counters.** The byte counters in `getTunnelStatistics` belong to the peer, so they start again
+  from zero with the new server.
+- **Not saved.** The configuration lives in the running extension only, as it does for `connect`.
+  On Windows it lives in the driver, while the tunnel service keeps the configuration it was
+  started with. The service sets that one again when the adapter is reinitialised (disabled and
+  enabled, for instance), which puts the first server back.
+
 ## API reference
 
 | Method | Purpose |
@@ -196,6 +261,7 @@ including the seconds + nanoseconds handshake fields. Notes worth knowing:
 | `generateKeyPair()` | Returns a `KeyPair` (`publicKey`, `privateKey`) |
 | `setupTunnel({bundleId, tunnelName, win32ServiceName})` | Creates or loads the platform tunnel configuration |
 | `connect({cfg})` | Starts the tunnel from a wg-quick style configuration |
+| `switchServer({cfg, timeout})` | Moves a connected tunnel to another server without taking it down |
 | `disconnect()` | Stops the tunnel |
 | `status()` | One-shot `ConnectionStatus` |
 | `statusStream()` | Distinct `ConnectionStatus` updates |
@@ -207,7 +273,8 @@ including the seconds + nanoseconds handshake fields. Notes worth knowing:
 | `openAppNotificationSettings()` | Opens the system notification settings |
 
 `ConnectionStatus` is one of `connecting`, `connected`, `disconnecting`, `disconnected`, `unknown`
-(the fallback for anything unrecognised).
+(the fallback for anything unrecognised). On Apple platforms a tunnel stays `connected` while it
+takes new network settings during `switchServer` (`NEVPNStatus.reasserting`).
 
 ## Development
 
@@ -223,16 +290,35 @@ make check     # format + analyze + test, as CI runs it
 ```
 
 The Dart test suite covers the platform-interface contract, the method-channel dispatch (including
-which errors are swallowed and which propagate), the UAPI parser, and the models. Native code has
-no test target, so Swift and C++ changes are verified by building `example/`:
+which errors are swallowed and which propagate), the UAPI parser, and the models. Swift has no test
+target, so Swift changes are verified by building `example/`:
 
 ```bash
 cd example && flutter build ios --simulator --debug   # compiles the darwin plugin
-cd example && flutter build windows --debug           # compiles the Windows plugin
+cd example && flutter build windows --debug           # compiles the Windows plugin and its tests
 ```
 
-CI runs `pub get`, codegen and the test suite on every PR, installing the SDK from `.fvmrc` so it
-matches the exact pin in `pubspec.yaml`.
+The Android plugin has JVM unit tests for the switch rule (`android/src/test`). `make
+test-android` builds the example first, which also writes the Gradle wrapper, and needs JDK 17:
+
+```bash
+make test-android    # or, once built: cd example/android && ./gradlew :wireguard_dart:testDebugUnitTest
+```
+
+`tool/android_switch_check/run.sh` checks the Android switch end to end on a running emulator:
+it starts two WireGuard gateways on the development machine, connects the example app to one,
+switches to the other in place, then disconnects and connects for comparison. Meanwhile the app
+sends UDP probes that reach a listener on the machine only when they leave outside the tunnel,
+and the script fails if one does while the tunnel is up or switching. `HOLD_B=3s` makes the second
+gateway slow to answer, so the switch has to wait for a handshake; `MODE=release` builds with R8.
+
+The Windows build of `example/` also builds `wireguard_dart_test.exe`, a gtest runner for the peer
+swap: reading the `[Peer]` of a configuration and what is handed to the driver. Run it from the
+plugin's build directory, or with `ctest`.
+
+CI runs `pub get`, codegen and the test suite on every PR, plus the Android build with its Kotlin
+tests and the Windows build with its tests, installing the SDK from `.fvmrc` so it matches the
+exact pin in `pubspec.yaml`.
 
 ## Releasing
 
