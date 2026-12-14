@@ -17,11 +17,13 @@
 #include "connection_status.h"
 #include "connection_status_observer.h"
 #include "key_generator.h"
+#include "peer_swap.h"
 #include "service_control.h"
 #include "tunnel.h"
 #include "tunnel_stats.h"
 #include "utils.h"
 #include "wireguard.h"
+#include "wireguard_driver.h"
 
 // Declare the function prototype
 std::string GetLastErrorAsString(DWORD error_code);
@@ -202,6 +204,7 @@ void WireguardDartPlugin::HandleMethodCall(const flutter::MethodCall<flutter::En
       return;
     }
     this->tunnel_name_ = tunnel_name;
+    this->interface_settings_ = InterfaceSettings(*cfg);
     result->Success();
     return;
   }
@@ -245,6 +248,7 @@ void WireguardDartPlugin::HandleMethodCall(const flutter::MethodCall<flutter::En
     }
 
     this->tunnel_name_.clear();
+    this->interface_settings_.clear();
 
     result->Success();
     return;
@@ -283,6 +287,30 @@ void WireguardDartPlugin::HandleMethodCall(const flutter::MethodCall<flutter::En
     // checking exhaustiveness. Without it a new TunnelStatsStatus would return
     // without completing the result, leaving the Dart future pending forever.
     result->Error("statistics_failed", "Unhandled tunnel statistics status.");
+    return;
+  }
+
+  if (call.method_name() == "switchServer") {
+    const auto *cfg = args == nullptr ? nullptr : std::get_if<std::string>(ValueOrNull(*args, "cfg"));
+    if (cfg == nullptr) {
+      result->Error("Argument 'cfg' is required");
+      return;
+    }
+    const PeerSwapResult swap = ReplaceTunnelPeer({this->tunnel_name_, this->interface_settings_}, *cfg, Driver());
+    switch (swap.status) {
+      case PeerSwapStatus::kSwapped:
+        result->Success(flutter::EncodableValue(true));
+        return;
+      case PeerSwapStatus::kNoTunnel:
+      case PeerSwapStatus::kOtherInterface:
+        // Not a move in place, which Dart answers by connecting again.
+        result->Success(flutter::EncodableValue(false));
+        return;
+      case PeerSwapStatus::kFailed:
+        result->Error("switch_failed", swap.error);
+        return;
+    }
+    result->Error("switch_failed", "Unhandled peer swap status.");
     return;
   }
 
