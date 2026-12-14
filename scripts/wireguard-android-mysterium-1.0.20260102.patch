@@ -1,0 +1,223 @@
+diff --git a/tunnel/src/main/java/com/wireguard/android/backend/BackendException.java b/tunnel/src/main/java/com/wireguard/android/backend/BackendException.java
+index 94f7b09..05104aa 100644
+--- a/tunnel/src/main/java/com/wireguard/android/backend/BackendException.java
++++ b/tunnel/src/main/java/com/wireguard/android/backend/BackendException.java
+@@ -57,5 +57,7 @@ public final class BackendException extends Exception {
+         TUN_CREATION_ERROR,
+         GO_ACTIVATION_ERROR_CODE,
+         DNS_RESOLUTION_FAILURE,
++        TUNNEL_NOT_RUNNING,
++        GO_SET_CONFIG_ERROR_CODE,
+     }
+ }
+diff --git a/tunnel/src/main/java/com/wireguard/android/backend/GoBackend.java b/tunnel/src/main/java/com/wireguard/android/backend/GoBackend.java
+index 196836d..4de4a99 100644
+--- a/tunnel/src/main/java/com/wireguard/android/backend/GoBackend.java
++++ b/tunnel/src/main/java/com/wireguard/android/backend/GoBackend.java
+@@ -24,6 +24,7 @@ import com.wireguard.crypto.KeyFormatException;
+ import com.wireguard.util.NonNullForAll;
+ 
+ import java.net.InetAddress;
++import java.util.Collection;
+ import java.util.Collections;
+ import java.util.Set;
+ import java.util.concurrent.CompletableFuture;
+@@ -69,8 +70,21 @@ public final class GoBackend implements Backend {
+         alwaysOnCallback = cb;
+     }
+ 
++    /**
++     * The peers alone, with no interface settings: a private key resets the device's sessions,
++     * and a listen port reopens the sockets that {@link VpnService#protect} was called on.
++     */
++    static String peersToWgUserspaceString(final Collection<Peer> peers) {
++        final StringBuilder sb = new StringBuilder("replace_peers=true\n");
++        for (final Peer peer : peers)
++            sb.append(peer.toWgUserspaceString());
++        return sb.toString();
++    }
++
+     @Nullable private static native String wgGetConfig(int handle);
+ 
++    private static native int wgSetConfig(int handle, String settings);
++
+     private static native int wgGetSocketV4(int handle);
+ 
+     private static native int wgGetSocketV6(int handle);
+@@ -204,6 +218,39 @@ public final class GoBackend implements Backend {
+         return vpnService.get(0, TimeUnit.NANOSECONDS).isLockdownEnabled();
+     }
+ 
++    /**
++     * Replace the peers of a running {@link Tunnel}. The VPN interface stays as it is, with the
++     * addresses, routes and DNS servers it was brought up with, so no traffic leaves outside of
++     * it while the peers change.
++     * <p>
++     * If this throws after the peers were sent, the tunnel may be left without a usable peer.
++     *
++     * @param tunnel The running tunnel.
++     * @param peers  The peers the tunnel has from now on.
++     * @throws Exception Exception raised while replacing the peers.
++     */
++    public void setPeers(final Tunnel tunnel, final Collection<Peer> peers) throws Exception {
++        final Config runningConfig = currentConfig;
++        if (tunnel != currentTunnel || currentTunnelHandle == -1 || runningConfig == null)
++            throw new BackendException(Reason.TUNNEL_NOT_RUNNING);
++
++        // An endpoint that does not resolve is left out of the userspace string without a word.
++        for (final Peer peer : peers) {
++            final InetEndpoint ep = peer.getEndpoint().orElse(null);
++            if (ep != null && ep.getResolved().orElse(null) == null)
++                throw new BackendException(Reason.DNS_RESOLUTION_FAILURE, ep.getHost());
++        }
++
++        final int result = wgSetConfig(currentTunnelHandle, peersToWgUserspaceString(peers));
++        if (result != 0)
++            throw new BackendException(Reason.GO_SET_CONFIG_ERROR_CODE, result);
++
++        currentConfig = new Config.Builder()
++                .setInterface(runningConfig.getInterface())
++                .addPeers(peers)
++                .build();
++    }
++
+     /**
+      * Change the state of a given {@link Tunnel}, optionally applying a given {@link Config}.
+      *
+diff --git a/tunnel/src/test/java/com/wireguard/android/backend/GoBackendTest.java b/tunnel/src/test/java/com/wireguard/android/backend/GoBackendTest.java
+new file mode 100644
+index 0000000..2323fa1
+--- /dev/null
++++ b/tunnel/src/test/java/com/wireguard/android/backend/GoBackendTest.java
+@@ -0,0 +1,63 @@
++/*
++ * Copyright © 2017-2025 WireGuard LLC. All Rights Reserved.
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++package com.wireguard.android.backend;
++
++import com.wireguard.config.BadConfigException;
++import com.wireguard.config.Config;
++import com.wireguard.config.Peer;
++
++import org.junit.Test;
++
++import java.io.ByteArrayInputStream;
++import java.io.IOException;
++import java.nio.charset.StandardCharsets;
++import java.util.Collections;
++import java.util.List;
++
++import static org.junit.Assert.assertEquals;
++import static org.junit.Assert.assertFalse;
++
++public class GoBackendTest {
++    private static final String TWO_PEERS = String.join("\n",
++            "[Interface]",
++            "Address = 192.0.2.2/32",
++            "ListenPort = 51820",
++            "PrivateKey = TFlmmEUC7V7VtiDYLKsbP5rySTKLIZq1yn8lMqK83wo=",
++            "[Peer]",
++            "AllowedIPs = 0.0.0.0/0",
++            "Endpoint = 192.0.2.1:51820",
++            "PersistentKeepalive = 25",
++            "PublicKey = vBN7qyUTb5lJtWYJ8LhbPio1Z4RcyBPGnqFBGn6O6Qg=",
++            "[Peer]",
++            "AllowedIPs = 198.51.100.0/24",
++            "Endpoint = 192.0.2.9:51820",
++            "PublicKey = 2BJtcgPUjHfKKN3yMvTiVQbJ/UgHj2tcZE6xU/4BdGM=",
++            "");
++
++    private static List<Peer> peers() throws IOException, BadConfigException {
++        return Config.parse(new ByteArrayInputStream(TWO_PEERS.getBytes(StandardCharsets.UTF_8))).getPeers();
++    }
++
++    @Test
++    public void peers_replace_the_running_ones() throws IOException, BadConfigException {
++        final List<Peer> peers = peers();
++        assertEquals(
++                "replace_peers=true\n" + peers.get(0).toWgUserspaceString() + peers.get(1).toWgUserspaceString(),
++                GoBackend.peersToWgUserspaceString(peers));
++    }
++
++    @Test
++    public void no_peers_removes_the_running_ones() {
++        assertEquals("replace_peers=true\n", GoBackend.peersToWgUserspaceString(Collections.emptyList()));
++    }
++
++    @Test
++    public void interface_is_left_out() throws IOException, BadConfigException {
++        final String settings = GoBackend.peersToWgUserspaceString(peers());
++        assertFalse("A private key resets the device's sessions", settings.contains("private_key="));
++        assertFalse("A listen port reopens the sockets the VPN service protects", settings.contains("listen_port="));
++    }
++}
+diff --git a/tunnel/tools/libwg-go/api-android.go b/tunnel/tools/libwg-go/api-android.go
+index d47c5d7..bc8a04a 100644
+--- a/tunnel/tools/libwg-go/api-android.go
++++ b/tunnel/tools/libwg-go/api-android.go
+@@ -10,6 +10,7 @@ package main
+ import "C"
+ 
+ import (
++	"errors"
+ 	"fmt"
+ 	"math"
+ 	"net"
+@@ -206,6 +207,24 @@ func wgGetConfig(tunnelHandle int32) *C.char {
+ 	return C.CString(settings)
+ }
+ 
++//export wgSetConfig
++func wgSetConfig(tunnelHandle int32, settings string) int32 {
++	handle, ok := tunnelHandles[tunnelHandle]
++	if !ok {
++		return -1
++	}
++	// The device logs what it refuses.
++	err := handle.device.IpcSet(settings)
++	if err != nil {
++		var ipcErr *device.IPCError
++		if errors.As(err, &ipcErr) {
++			return int32(ipcErr.ErrorCode())
++		}
++		return -1
++	}
++	return 0
++}
++
+ //export wgVersion
+ func wgVersion() *C.char {
+ 	info, ok := debug.ReadBuildInfo()
+diff --git a/tunnel/tools/libwg-go/jni.c b/tunnel/tools/libwg-go/jni.c
+index 7ad94d3..c25fc22 100644
+--- a/tunnel/tools/libwg-go/jni.c
++++ b/tunnel/tools/libwg-go/jni.c
+@@ -13,6 +13,7 @@ extern void wgTurnOff(int handle);
+ extern int wgGetSocketV4(int handle);
+ extern int wgGetSocketV6(int handle);
+ extern char *wgGetConfig(int handle);
++extern int wgSetConfig(int handle, struct go_string settings);
+ extern char *wgVersion();
+ 
+ JNIEXPORT jint JNICALL Java_com_wireguard_android_backend_GoBackend_wgTurnOn(JNIEnv *env, jclass c, jstring ifname, jint tun_fd, jstring settings)
+@@ -59,6 +60,18 @@ JNIEXPORT jstring JNICALL Java_com_wireguard_android_backend_GoBackend_wgGetConf
+ 	return ret;
+ }
+ 
++JNIEXPORT jint JNICALL Java_com_wireguard_android_backend_GoBackend_wgSetConfig(JNIEnv *env, jclass c, jint handle, jstring settings)
++{
++	const char *settings_str = (*env)->GetStringUTFChars(env, settings, 0);
++	size_t settings_len = (*env)->GetStringUTFLength(env, settings);
++	int ret = wgSetConfig(handle, (struct go_string){
++		.str = settings_str,
++		.n = settings_len
++	});
++	(*env)->ReleaseStringUTFChars(env, settings, settings_str);
++	return ret;
++}
++
+ JNIEXPORT jstring JNICALL Java_com_wireguard_android_backend_GoBackend_wgVersion(JNIEnv *env, jclass c)
+ {
+ 	jstring ret;
