@@ -46,6 +46,18 @@ class MethodChannelWireguardDart extends WireguardDartPlatform {
     await methodChannel.invokeMethod<void>('connect', {'cfg': cfg});
   }
 
+  /// False when the platform has no in-place switch, or when its tunnel
+  /// extension was built before the plugin had one. A switch that was tried
+  /// and failed throws.
+  @override
+  Future<bool> switchServer({required String cfg}) async {
+    try {
+      return await methodChannel.invokeMethod<bool>('switchServer', {'cfg': cfg}) ?? false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
   @override
   Future<void> disconnect() async {
     await methodChannel.invokeMethod<void>('disconnect');

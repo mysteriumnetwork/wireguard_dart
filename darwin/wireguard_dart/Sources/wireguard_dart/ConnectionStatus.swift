@@ -11,7 +11,8 @@ enum ConnectionStatus: String {
 
     static func fromNEVPNStatus(status: NEVPNStatus) -> ConnectionStatus {
         switch status {
-        case .connected: return ConnectionStatus.connected
+        // Reasserting is a live tunnel taking new network settings during a server switch.
+        case .connected, .reasserting: return ConnectionStatus.connected
         case .disconnected: return ConnectionStatus.disconnected
         case .connecting: return ConnectionStatus.connecting
         case .disconnecting: return ConnectionStatus.disconnecting

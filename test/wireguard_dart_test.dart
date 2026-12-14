@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mockito/annotations.dart';
 import 'package:mockito/mockito.dart';
@@ -364,5 +367,74 @@ void main() {
 
     expect(result, NotificationPermission.denied);
     verify(mockWireGuardDartPlatform.requestNotificationPermission()).called(1);
+  });
+
+  group('switchServer', () {
+    TunnelStatistics handshakeAt(int latestHandshake) =>
+        TunnelStatistics(totalDownload: 0, totalUpload: 0, latestHandshake: latestHandshake);
+
+    void platformSwitches(bool switched) {
+      when(mockWireGuardDartPlatform.switchServer(cfg: anyNamed('cfg')))
+          .thenAnswer((_) async => switched);
+    }
+
+    test('is false, and waits for nothing, where the tunnel cannot be moved', () async {
+      platformSwitches(false);
+
+      expect(await wireguardDart.switchServer(cfg: 'cfg'), isFalse);
+
+      verify(mockWireGuardDartPlatform.switchServer(cfg: 'cfg')).called(1);
+      verifyNever(mockWireGuardDartPlatform.getTunnelStatistics());
+    });
+
+    test('is true once the new server has answered a handshake', () async {
+      platformSwitches(true);
+      final readings = [null, handshakeAt(0), handshakeAt(1756000000000)];
+      when(mockWireGuardDartPlatform.getTunnelStatistics())
+          .thenAnswer((_) async => readings.removeAt(0));
+
+      expect(await wireguardDart.switchServer(cfg: 'cfg'), isTrue);
+
+      expect(readings, isEmpty);
+    });
+
+    test('throws when the new server never answers', () async {
+      platformSwitches(true);
+      when(mockWireGuardDartPlatform.getTunnelStatistics()).thenAnswer((_) async => handshakeAt(0));
+
+      await expectLater(
+        wireguardDart.switchServer(cfg: 'cfg', timeout: const Duration(milliseconds: 20)),
+        throwsA(isA<TimeoutException>()),
+      );
+    });
+
+    test('throws when the platform never answers', () async {
+      when(mockWireGuardDartPlatform.switchServer(cfg: anyNamed('cfg')))
+          .thenAnswer((_) => Completer<bool>().future);
+
+      await expectLater(
+        wireguardDart.switchServer(cfg: 'cfg', timeout: const Duration(milliseconds: 20)),
+        throwsA(isA<TimeoutException>()),
+      );
+    }, timeout: const Timeout(Duration(seconds: 5)));
+
+    test('throws when the tunnel never answers a read', () async {
+      platformSwitches(true);
+      when(mockWireGuardDartPlatform.getTunnelStatistics())
+          .thenAnswer((_) => Completer<TunnelStatistics?>().future);
+
+      await expectLater(
+        wireguardDart.switchServer(cfg: 'cfg', timeout: const Duration(milliseconds: 20)),
+        throwsA(isA<TimeoutException>()),
+      );
+    }, timeout: const Timeout(Duration(seconds: 5)));
+
+    test('throws when the tunnel cannot be read while waiting', () async {
+      platformSwitches(true);
+      when(mockWireGuardDartPlatform.getTunnelStatistics())
+          .thenThrow(PlatformException(code: 'NATIVE_ERR', message: 'not connected'));
+
+      await expectLater(wireguardDart.switchServer(cfg: 'cfg'), throwsA(isA<PlatformException>()));
+    });
   });
 }
