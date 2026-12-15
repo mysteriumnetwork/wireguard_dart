@@ -226,6 +226,8 @@ if (!switched) {
   A move that was tried and failed throws — a `PlatformException`, or a `TimeoutException` when the
   move and the handshake take longer than `timeout` (20 s by default). The tunnel may then carry
   nothing, so disconnect or connect again.
+- **One at a time.** A second `switchServer` while one is still waiting for its handshake throws a
+  `StateError`, from any `WireguardDart` instance: the next handshake would answer both.
 - **What changes.** On Apple platforms the extension replaces the WireGuard peers and leaves the
   routes as they are, so nothing goes around the tunnel during the switch. The system network
   settings are applied again only when the new configuration changes the addresses, DNS or MTU;
@@ -241,7 +243,8 @@ if (!switched) {
   (`GoBackend.setPeers`, which the stock library lacks: it takes the tunnel down and up again for
   any change). The VPN interface Android gave the app, its routes, DNS and the sockets the
   `VpnService` protects stay as they are. As on Windows, only the `[Peer]` is applied, so a
-  configuration with another `[Interface]` answers `false`.
+  configuration with another `[Interface]` answers `false`; DNS servers and search domains are
+  compared in order.
 - **Routes.** They stay those of the configuration the tunnel was started with. An address only
   the new configuration leaves out of `AllowedIPs` still enters the tunnel and is dropped there;
   one only the old configuration left out stays outside the tunnel.

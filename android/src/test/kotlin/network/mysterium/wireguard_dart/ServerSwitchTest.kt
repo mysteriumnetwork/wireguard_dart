@@ -90,6 +90,31 @@ class ServerSwitchTest {
     }
 
     @Test
+    fun `leaves a tunnel alone whose resolvers the new config reorders`() {
+        val key = interfaceLines.last()
+        val running = config(
+            interfaceLines = listOf("Address = 10.181.0.2", "DNS = 1.1.1.1, 9.9.9.9, a.example, b.example", key),
+        )
+        val reordered = listOf(
+            "DNS = 9.9.9.9, 1.1.1.1, a.example, b.example",
+            "DNS = 1.1.1.1, 9.9.9.9, b.example, a.example",
+        )
+
+        for (dns in reordered) {
+            val sent = mutableListOf<List<Peer>>()
+
+            val now = replaceTunnelPeers(
+                Tunnel.State.UP,
+                parseConfig(running),
+                config(interfaceLines = listOf("Address = 10.181.0.2", dns, key), publicKey = secondGateway),
+            ) { sent += it }
+
+            assertNull(now, dns)
+            assertTrue(sent.isEmpty(), dns)
+        }
+    }
+
+    @Test
     fun `leaves alone a tunnel that is not up`() {
         for (state in listOf(Tunnel.State.DOWN, Tunnel.State.TOGGLE)) {
             val sent = mutableListOf<List<Peer>>()

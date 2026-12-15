@@ -25,9 +25,10 @@ internal fun replaceTunnelPeers(
 private fun hasSameInterface(running: Config, next: Config): Boolean {
     val a = running.`interface`
     val b = next.`interface`
+    // The resolvers in order: the library keeps them in insertion-ordered sets, whose == ignores it.
     return a.addresses == b.addresses &&
-        a.dnsServers == b.dnsServers &&
-        a.dnsSearchDomains == b.dnsSearchDomains &&
+        a.dnsServers.toList() == b.dnsServers.toList() &&
+        a.dnsSearchDomains.toList() == b.dnsSearchDomains.toList() &&
         a.excludedApplications == b.excludedApplications &&
         a.includedApplications == b.includedApplications &&
         a.keyPair.privateKey == b.keyPair.privateKey &&

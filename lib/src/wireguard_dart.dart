@@ -38,7 +38,26 @@ class WireguardDart {
   /// False where the tunnel cannot be moved in place: disconnect and connect instead.
   /// Throws when the move is refused, fails or takes longer than [timeout] (20 s covers
   /// Apple's 15 s); the tunnel may then carry nothing.
-  Future<bool> switchServer({required String cfg, Duration timeout = const Duration(seconds: 20)}) {
+  /// Throws a [StateError] while another switch waits: its handshake would answer both.
+  Future<bool> switchServer({
+    required String cfg,
+    Duration timeout = const Duration(seconds: 20),
+  }) async {
+    if (_switching) {
+      throw StateError('A server switch is already in progress');
+    }
+    _switching = true;
+    try {
+      return await _moveAndAwaitHandshake(cfg, timeout);
+    } finally {
+      _switching = false;
+    }
+  }
+
+  // Static: every instance drives the same tunnel.
+  static bool _switching = false;
+
+  Future<bool> _moveAndAwaitHandshake(String cfg, Duration timeout) {
     final platform = WireguardDartPlatform.instance;
     final waited = Stopwatch()..start();
 

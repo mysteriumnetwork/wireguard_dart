@@ -422,6 +422,31 @@ void main() {
       verifyNever(mockWireGuardDartPlatform.getTunnelStatistics());
     });
 
+    test('refuses a second switch while one waits for its handshake', () async {
+      platformSwitches(true);
+      var answered = false;
+      when(mockWireGuardDartPlatform.getTunnelStatistics())
+          .thenAnswer((_) async => handshakeAt(answered ? 1756000000000 : 0));
+
+      final first = wireguardDart.switchServer(cfg: 'b');
+      await pumpEventQueue();
+
+      // Its handshake would read as the first one's: another instance drives the same tunnel.
+      await expectLater(WireguardDart().switchServer(cfg: 'c'), throwsA(isA<StateError>()));
+      verifyNever(mockWireGuardDartPlatform.switchServer(cfg: 'c'));
+      answered = true;
+      expect(await first, isTrue);
+    });
+
+    test('takes a new switch once the last one has ended', () async {
+      when(mockWireGuardDartPlatform.switchServer(cfg: 'b'))
+          .thenAnswer((_) async => throw PlatformException(code: 'switch_failed'));
+      await expectLater(wireguardDart.switchServer(cfg: 'b'), throwsA(isA<PlatformException>()));
+      when(mockWireGuardDartPlatform.switchServer(cfg: 'c')).thenAnswer((_) async => false);
+
+      expect(await wireguardDart.switchServer(cfg: 'c'), isFalse);
+    });
+
     test('stops reading the tunnel once it gives up', () async {
       platformSwitches(true);
       var reads = 0;
