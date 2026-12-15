@@ -6,6 +6,7 @@ import android.content.Intent
 import android.os.Build
 import android.util.Log
 import com.wireguard.android.backend.Backend
+import com.wireguard.android.backend.BackendException
 import com.wireguard.android.backend.GoBackend
 import com.wireguard.android.backend.Tunnel
 import com.wireguard.crypto.KeyPair
@@ -173,6 +174,7 @@ class WireguardDartPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, Acti
             )
 
             "connect" -> connect(call.argument<String>("cfg").toString(), result)
+            "switchServer" -> switchServer(call.argument<String>("cfg"), result)
             "disconnect" -> disconnect(result)
             "status" -> status(result)
             "tunnelStatistics" -> statistics(result)
@@ -255,6 +257,27 @@ class WireguardDartPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, Acti
         }
     }
 
+
+    private fun switchServer(cfg: String?, result: MethodChannel.Result) {
+        if (cfg == null) {
+            flutterError(result, "Argument 'cfg' is required")
+            return
+        }
+        scope.launch(Dispatchers.IO) {
+            try {
+                flutterSuccess(result, WireguardBackend.instance.switchServer(cfg))
+            } catch (e: Exception) {
+                Log.e(TAG, "switchServer failed", e)
+                // BackendException has no message, only a reason.
+                val reason = (e as? BackendException)?.let { "${it.reason} ${it.format.joinToString()}" }
+                flutterError(
+                    result,
+                    "switch_failed",
+                    "${e.javaClass.simpleName}: ${reason ?: e.message ?: "no message"}",
+                )
+            }
+        }
+    }
 
     private fun disconnect(result: MethodChannel.Result) {
         val tunnelName = tunnelName ?: run {

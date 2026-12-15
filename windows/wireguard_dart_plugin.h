@@ -34,6 +34,8 @@ class WireguardDartPlugin : public flutter::Plugin {
   // Basename of the active config file, which is also the tunnel service's UAPI
   // pipe name. Empty while disconnected.
   std::wstring tunnel_name_;
+  // The [Interface] the tunnel was started with, which a server switch keeps.
+  std::string interface_settings_;
 };
 
 }  // namespace wireguard_dart

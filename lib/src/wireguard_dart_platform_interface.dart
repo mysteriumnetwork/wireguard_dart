@@ -44,6 +44,12 @@ abstract class WireguardDartPlatform extends PlatformInterface {
     throw UnimplementedError('connect() has not been implemented');
   }
 
+  /// Gives the running tunnel the configuration in [cfg] in place of its own,
+  /// without taking the interface down. False where that cannot be done.
+  Future<bool> switchServer({required String cfg}) {
+    throw UnimplementedError('switchServer() has not been implemented');
+  }
+
   Future<void> disconnect() {
     throw UnimplementedError('disconnect() has not been implemented');
   }

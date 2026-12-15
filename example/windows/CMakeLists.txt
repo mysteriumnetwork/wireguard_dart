@@ -52,6 +52,8 @@ add_subdirectory(${FLUTTER_MANAGED_DIR})
 # Application build; see runner/CMakeLists.txt.
 add_subdirectory("runner")
 
+# Builds the plugin's gtest runner, which its CMakeLists.txt guards on this.
+set(include_wireguard_dart_tests TRUE)
 
 # Generated plugin build rules, which manage building the plugins and adding
 # them to the application.

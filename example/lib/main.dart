@@ -245,6 +245,27 @@ class _MyAppState extends State<MyApp> {
     }
   }
 
+  void switchServer() async {
+    try {
+      // replace with a valid config for another server before running
+      final switched = await _wireguardDartPlugin.switchServer(cfg: """""");
+      debugPrint("Switch server: $switched");
+      showSnackbar(
+        switched ? "Switched server" : "Cannot switch in place here",
+        type: switched ? MessageType.success : MessageType.info,
+      );
+    } catch (e) {
+      developer.log(
+        'Switch server',
+        error: e.toString(),
+      );
+      showSnackbar(
+        "Failed to switch server: ${e.toString()}",
+        type: MessageType.error,
+      );
+    }
+  }
+
   void disconnect() async {
     try {
       await _wireguardDartPlugin.disconnect();
@@ -481,6 +502,20 @@ class _MyAppState extends State<MyApp> {
                               WidgetStateProperty.all<Color>(Colors.white.withValues(alpha: 0.1))),
                       child: const Text(
                         'Connect',
+                        style: TextStyle(color: Colors.white),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: switchServer,
+                      style: ButtonStyle(
+                          minimumSize: WidgetStateProperty.all<Size>(const Size(100, 50)),
+                          padding:
+                              WidgetStateProperty.all(const EdgeInsets.fromLTRB(20, 15, 20, 15)),
+                          backgroundColor: WidgetStateProperty.all<Color>(Colors.blueAccent),
+                          overlayColor:
+                              WidgetStateProperty.all<Color>(Colors.white.withValues(alpha: 0.1))),
+                      child: const Text(
+                        'Switch server',
                         style: TextStyle(color: Colors.white),
                       ),
                     ),

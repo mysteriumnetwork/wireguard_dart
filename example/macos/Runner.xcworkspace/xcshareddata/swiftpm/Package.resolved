@@ -5,8 +5,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/mysteriumnetwork/wireguard-apple.git",
       "state" : {
-        "revision" : "a71225a09d21f8b4781531e646c49efa055f11e9",
-        "version" : "0.6.0"
+        "revision" : "4525e48c298d498367c19651bc7bb8646f554cf8",
+        "version" : "0.7.0"
       }
     }
   ],
