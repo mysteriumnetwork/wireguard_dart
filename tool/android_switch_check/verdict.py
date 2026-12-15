@@ -83,7 +83,9 @@ def main(run: Path) -> int:
     leaked = {p: heard[p, "new"] + heard[p, "old"] for p in PROTECTED if heard[p, "new"] + heard[p, "old"]}
     check("no probe left outside the tunnel while it was up or switching", not leaked, str(leaked) if leaked else "")
     check("probes were sent while switching", sent.get("switching", 0) > 0, f"{sent.get('switching', 0)} sent")
-    same_tun = len(tunnels) >= 2 and tunnels[0] == tunnels[1] and tunnels[0] not in ("", None)
+    # The driver logs "unreadable (...)" when it cannot list interfaces: no evidence either way.
+    readable = [t for t in tunnels[:2] if t and not t.startswith("unreadable")]
+    same_tun = len(readable) == 2 and readable[0] == readable[1]
     check("same tunnel interface before and after the switch", same_tun, " -> ".join(tunnels[:2]))
     check("no status change while switching", not [t for t in during_switch if t.startswith("status ")],
           ", ".join(during_switch))

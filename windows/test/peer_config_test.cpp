@@ -26,8 +26,8 @@ std::string Config(const std::string &peer_lines) {
 std::string GatewayPeer() {
   return std::string("PublicKey = ") + kGatewayKey +
          "\n"
-         "AllowedIPs = 0.0.0.0/3, 49.13.155.24/29, ::/1, 8000::/1\n"
-         "Endpoint = 49.13.155.23:56666\n"
+         "AllowedIPs = 0.0.0.0/3, 203.0.113.8/29, ::/1, 8000::/1\n"
+         "Endpoint = 203.0.113.7:56666\n"
          "PersistentKeepalive = 25\n";
 }
 
@@ -47,17 +47,17 @@ TEST(PeerConfigTest, ReadsTheGatewayPeer) {
   EXPECT_EQ(peer.endpoint->si_family, AF_INET);
   EXPECT_EQ(ntohs(peer.endpoint->Ipv4.sin_port), 56666);
   const BYTE *endpoint = reinterpret_cast<const BYTE *>(&peer.endpoint->Ipv4.sin_addr);
-  EXPECT_EQ(endpoint[0], 49);
-  EXPECT_EQ(endpoint[1], 13);
-  EXPECT_EQ(endpoint[2], 155);
-  EXPECT_EQ(endpoint[3], 23);
+  EXPECT_EQ(endpoint[0], 203);
+  EXPECT_EQ(endpoint[1], 0);
+  EXPECT_EQ(endpoint[2], 113);
+  EXPECT_EQ(endpoint[3], 7);
 
   ASSERT_EQ(peer.allowed_ips.size(), 4u);
   EXPECT_EQ(peer.allowed_ips[0].family, AF_INET);
   EXPECT_EQ(peer.allowed_ips[0].cidr, 3);
   EXPECT_EQ(peer.allowed_ips[1].family, AF_INET);
-  EXPECT_EQ(peer.allowed_ips[1].address[0], 49);
-  EXPECT_EQ(peer.allowed_ips[1].address[3], 24);
+  EXPECT_EQ(peer.allowed_ips[1].address[0], 203);
+  EXPECT_EQ(peer.allowed_ips[1].address[3], 8);
   EXPECT_EQ(peer.allowed_ips[1].cidr, 29);
   EXPECT_EQ(peer.allowed_ips[2].family, AF_INET6);
   EXPECT_EQ(peer.allowed_ips[2].address[0], 0);
@@ -132,7 +132,7 @@ TEST(PeerConfigTest, RefusesAConfigWithoutAPeer) {
 }
 
 TEST(PeerConfigTest, RefusesAPeerWithoutAPublicKey) {
-  const PeerConfigResult result = ParsePeerConfig(Config("Endpoint = 49.13.155.23:56666\n"));
+  const PeerConfigResult result = ParsePeerConfig(Config("Endpoint = 203.0.113.7:56666\n"));
 
   EXPECT_FALSE(result.ok);
   EXPECT_NE(result.error.find("PublicKey"), std::string::npos) << result.error;
@@ -193,7 +193,7 @@ TEST(PeerConfigTest, TakesThePeerSectionOnly) {
 }
 
 TEST(PeerConfigTest, RefusesAnEndpointThatIsNotAnAddress) {
-  for (const char *endpoint : {"gateway.example.com:51820", "49.13.155.23", "49.13.155.23:0", "49.13.155.23:70000",
+  for (const char *endpoint : {"gateway.example.com:51820", "203.0.113.7", "203.0.113.7:0", "203.0.113.7:70000",
                                "[2001:db8::1]", "2001:db8::1:51820", ":51820"}) {
     const PeerConfigResult result =
         ParsePeerConfig(Config(std::string("PublicKey = ") + kGatewayKey + "\nEndpoint = " + endpoint + "\n"));
@@ -231,7 +231,7 @@ std::string ConfigWithInterface(const std::string &interface_lines) {
 TEST(InterfaceSettingsTest, AreTheSameWhateverThePeerAndTheSpelling) {
   const std::string started_with = Config(GatewayPeer());
   const std::string other_gateway = std::string("[peer]\r\nPublicKey = ") + kOtherKey +
-                                    "\r\nEndpoint = 178.105.176.6:56666\r\n"
+                                    "\r\nEndpoint = 198.51.100.7:56666\r\n"
                                     "[INTERFACE]\r\n"
                                     "dns=1.1.1.1  # the resolver\r\n"
                                     "ADDRESS = 10.181.0.7,FE80::1234:5678:90AB:CDEF/128\r\n"
@@ -246,6 +246,33 @@ TEST(InterfaceSettingsTest, DifferWithTheAddressTheResolverOrTheMtu) {
 
   for (const char *interface_lines : {"Address = 10.181.0.8\nDNS = 1.1.1.1\n", "Address = 10.181.0.7\nDNS = 9.9.9.9\n",
                                       "Address = 10.181.0.7\nDNS = 1.1.1.1\nMTU = 1280\n", "Address = 10.181.0.7\n"}) {
+    EXPECT_NE(InterfaceSettings(ConfigWithInterface(interface_lines)), started_with) << interface_lines;
+  }
+}
+
+TEST(InterfaceSettingsTest, ReadAddressesAndResolversAsAddresses) {
+  const std::string started_with = InterfaceSettings(
+      ConfigWithInterface("Address = 10.181.0.7, fe80::1234:5678:90ab:cdef/128\nDNS = 1.1.1.1, 2001:db8::53\n"));
+
+  for (const char *interface_lines : {
+           // The prefix a lone address has anyway.
+           "Address = 10.181.0.7/32, fe80::1234:5678:90ab:cdef\nDNS = 1.1.1.1, 2001:db8::53\n",
+           // IPv6 written out, and the addresses in another order.
+           "Address = FE80:0:0:0:1234:5678:90AB:CDEF/128, 10.181.0.7\nDNS = 1.1.1.1, 2001:0db8:0:0::0053\n",
+           // One address per line.
+           "Address = 10.181.0.7\nAddress = fe80::1234:5678:90ab:cdef\nDNS = 1.1.1.1, 2001:db8::53\n",
+       }) {
+    EXPECT_EQ(InterfaceSettings(ConfigWithInterface(interface_lines)), started_with) << interface_lines;
+  }
+}
+
+TEST(InterfaceSettingsTest, DifferWithThePrefixAnExtraAddressOrTheResolverOrder) {
+  const std::string started_with =
+      InterfaceSettings(ConfigWithInterface("Address = 10.181.0.7\nDNS = 1.1.1.1, 9.9.9.9\n"));
+
+  for (const char *interface_lines : {"Address = 10.181.0.7/24\nDNS = 1.1.1.1, 9.9.9.9\n",
+                                      "Address = 10.181.0.7, 10.181.0.8\nDNS = 1.1.1.1, 9.9.9.9\n",
+                                      "Address = 10.181.0.7\nDNS = 9.9.9.9, 1.1.1.1\n"}) {
     EXPECT_NE(InterfaceSettings(ConfigWithInterface(interface_lines)), started_with) << interface_lines;
   }
 }
@@ -273,7 +300,7 @@ TEST(InterfaceSettingsTest, LeaveThePrivateKeyOut) {
   EXPECT_EQ(settings.find("//////"), std::string::npos);
   EXPECT_EQ(settings.find("privatekey"), std::string::npos);
   // The peer is not part of them either.
-  EXPECT_EQ(settings.find("49.13.155.23"), std::string::npos);
+  EXPECT_EQ(settings.find("203.0.113.7"), std::string::npos);
 }
 
 }  // namespace

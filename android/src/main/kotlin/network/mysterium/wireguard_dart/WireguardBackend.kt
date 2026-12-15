@@ -134,11 +134,11 @@ class WireguardBackend private constructor(
 
     /** False when no tunnel runs or [cfgString] changes its interface: connect again instead. */
     suspend fun switchServer(cfgString: String): Boolean = withContext(wireGuardDispatcher) {
-        // currentConfig outlives a disconnect, so the backend decides what is running.
-        val tunnel = currentTunnel?.takeIf { backend.getState(it) == Tunnel.State.UP } ?: return@withContext false
-        val running = currentConfig ?: return@withContext false
-        currentConfig = replaceTunnelPeers(running, cfgString) { backend.setPeers(tunnel, it) }
-            ?: return@withContext false
+        val tunnel = currentTunnel ?: return@withContext false
+        // currentConfig outlives a disconnect, so the backend's state decides what is running.
+        currentConfig = replaceTunnelPeers(backend.getState(tunnel), currentConfig, cfgString) {
+            backend.setPeers(tunnel, it)
+        } ?: return@withContext false
         _latestStats = null
         Log.d(serviceTag, "Tunnel '${tunnel.getName()}' moved to another server")
         true

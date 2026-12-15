@@ -220,8 +220,9 @@ if (!switched) {
 ```
 
 - **Result.** `true` once the new server has answered a handshake. `false` where the tunnel cannot
-  be moved in place: Linux, an Apple extension built against a WireGuardKit older than 0.7.0, or on
-  Android and Windows a new configuration whose `[Interface]` differs from the running one.
+  be moved in place: no tunnel is connected, Linux, an Apple extension built against a WireGuardKit
+  older than 0.7.0, or on Android and Windows a new configuration whose `[Interface]` differs from
+  the running one.
   A move that was tried and failed throws — a `PlatformException`, or a `TimeoutException` when the
   move and the handshake take longer than `timeout` (20 s by default). The tunnel may then carry
   nothing, so disconnect or connect again.
@@ -234,7 +235,8 @@ if (!switched) {
   `WireGuardSetConfiguration`. The tunnel service, the adapter and its addresses, DNS and routes
   are not touched, and the driver finds its own way to the new server past the tunnel's routes.
   Only the `[Peer]` is applied, which is why a configuration with another `[Interface]` answers
-  `false`. The endpoint has to be an IP address.
+  `false`. Addresses are compared as addresses, so `10.0.0.2` and `10.0.0.2/32` are the same; DNS
+  servers are compared in order. The endpoint has to be an IP address.
 - **Android.** The plugin hands the new peers to the running wireguard-go device
   (`GoBackend.setPeers`, which the stock library lacks: it takes the tunnel down and up again for
   any change). The VPN interface Android gave the app, its routes, DNS and the sockets the

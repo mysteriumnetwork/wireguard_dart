@@ -398,6 +398,49 @@ void main() {
       expect(readings, isEmpty);
     });
 
+    test('counts no handshake from before the platform has moved the tunnel', () async {
+      final moved = Completer<bool>();
+      when(mockWireGuardDartPlatform.switchServer(cfg: anyNamed('cfg')))
+          .thenAnswer((_) => moved.future);
+      when(mockWireGuardDartPlatform.getTunnelStatistics())
+          .thenAnswer((_) async => handshakeAt(1756000000000));
+
+      final switching = wireguardDart.switchServer(cfg: 'cfg');
+      await pumpEventQueue();
+
+      verifyNever(mockWireGuardDartPlatform.getTunnelStatistics());
+      moved.complete(true);
+      expect(await switching, isTrue);
+    });
+
+    test('throws, and waits for no handshake, when the platform refuses the move', () async {
+      final refusal = PlatformException(code: 'switch_failed', message: 'refused');
+      when(mockWireGuardDartPlatform.switchServer(cfg: anyNamed('cfg')))
+          .thenAnswer((_) async => throw refusal);
+
+      await expectLater(wireguardDart.switchServer(cfg: 'cfg'), throwsA(same(refusal)));
+      verifyNever(mockWireGuardDartPlatform.getTunnelStatistics());
+    });
+
+    test('stops reading the tunnel once it gives up', () async {
+      platformSwitches(true);
+      var reads = 0;
+      when(mockWireGuardDartPlatform.getTunnelStatistics()).thenAnswer((_) async {
+        reads++;
+        return handshakeAt(0);
+      });
+
+      await expectLater(
+        wireguardDart.switchServer(cfg: 'cfg', timeout: const Duration(milliseconds: 20)),
+        throwsA(isA<TimeoutException>()),
+      );
+      final readsWhenItGaveUp = reads;
+      // Past two more poll intervals.
+      await Future<void>.delayed(const Duration(milliseconds: 600));
+
+      expect(reads, readsWhenItGaveUp);
+    });
+
     test('throws when the new server never answers', () async {
       platformSwitches(true);
       when(mockWireGuardDartPlatform.getTunnelStatistics()).thenAnswer((_) async => handshakeAt(0));

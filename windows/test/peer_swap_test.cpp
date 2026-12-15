@@ -25,12 +25,12 @@ std::string Config(const std::string &peer_lines) { return ConfigAt("10.181.0.7"
 
 std::string GatewayConfig() {
   return Config(std::string("PublicKey = ") + kGatewayKey +
-                "\nAllowedIPs = 0.0.0.0/3, ::/1\nEndpoint = 49.13.155.23:56666\nPersistentKeepalive = 25\n");
+                "\nAllowedIPs = 0.0.0.0/3, ::/1\nEndpoint = 203.0.113.7:56666\nPersistentKeepalive = 25\n");
 }
 
 std::string OtherGatewayPeer() {
   return std::string("PublicKey = ") + kOtherKey +
-         "\nAllowedIPs = 0.0.0.0/3, ::/1\nEndpoint = 178.105.176.6:56666\nPersistentKeepalive = 25\n";
+         "\nAllowedIPs = 0.0.0.0/3, ::/1\nEndpoint = 198.51.100.7:56666\nPersistentKeepalive = 25\n";
 }
 
 // A tunnel that connect() started from GatewayConfig().
@@ -82,7 +82,7 @@ TEST(PackPeerReplacementTest, CarriesThePeer) {
   EXPECT_EQ(peer->PersistentKeepalive, 25);
   EXPECT_EQ(peer->Endpoint.si_family, AF_INET);
   EXPECT_EQ(ntohs(peer->Endpoint.Ipv4.sin_port), 56666);
-  EXPECT_EQ(reinterpret_cast<const BYTE *>(&peer->Endpoint.Ipv4.sin_addr)[3], 23);
+  EXPECT_EQ(reinterpret_cast<const BYTE *>(&peer->Endpoint.Ipv4.sin_addr)[3], 7);
 
   ASSERT_EQ(peer->AllowedIPsCount, 2u);
   const WIREGUARD_ALLOWED_IP *allowed = AllowedIps(packed);

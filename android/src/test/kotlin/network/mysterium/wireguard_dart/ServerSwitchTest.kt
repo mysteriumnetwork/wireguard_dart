@@ -1,5 +1,6 @@
 package network.mysterium.wireguard_dart
 
+import com.wireguard.android.backend.Tunnel
 import com.wireguard.config.BadConfigException
 import com.wireguard.config.Peer
 import kotlin.test.Test
@@ -44,7 +45,7 @@ class ServerSwitchTest {
     fun `moves to another gateway on the same interface`() {
         val sent = mutableListOf<List<Peer>>()
 
-        val now = replaceTunnelPeers(parseConfig(config()), secondGatewayConfig) { sent += it }
+        val now = replaceTunnelPeers(Tunnel.State.UP, parseConfig(config()), secondGatewayConfig) { sent += it }
 
         assertEquals(1, sent.size)
         assertEquals(parseConfig(secondGatewayConfig).peers, sent.single())
@@ -62,12 +63,52 @@ class ServerSwitchTest {
         val sent = mutableListOf<List<Peer>>()
 
         val now = replaceTunnelPeers(
+            Tunnel.State.UP,
             parseConfig(config()),
             config(interfaceLines = sameInterface, publicKey = secondGateway),
         ) { sent += it }
 
         assertEquals(1, sent.size)
         assertNotNull(now)
+    }
+
+    @Test
+    fun `reads IPv6 addresses however they are written`() {
+        val key = interfaceLines.last()
+        val running = config(interfaceLines = listOf("Address = 10.181.0.2, fd00::2", "DNS = 2001:db8::53", key))
+        val sameInterface = listOf("Address = FD00:0:0:0:0:0:0:2/128, 10.181.0.2", "DNS = 2001:0db8:0::0053", key)
+        val sent = mutableListOf<List<Peer>>()
+
+        val now = replaceTunnelPeers(
+            Tunnel.State.UP,
+            parseConfig(running),
+            config(interfaceLines = sameInterface, publicKey = secondGateway),
+        ) { sent += it }
+
+        assertEquals(1, sent.size)
+        assertNotNull(now)
+    }
+
+    @Test
+    fun `leaves alone a tunnel that is not up`() {
+        for (state in listOf(Tunnel.State.DOWN, Tunnel.State.TOGGLE)) {
+            val sent = mutableListOf<List<Peer>>()
+
+            val now = replaceTunnelPeers(state, parseConfig(config()), secondGatewayConfig) { sent += it }
+
+            assertNull(now, "$state")
+            assertTrue(sent.isEmpty(), "$state")
+        }
+    }
+
+    @Test
+    fun `leaves alone a tunnel it has no config for`() {
+        val sent = mutableListOf<List<Peer>>()
+
+        val now = replaceTunnelPeers(Tunnel.State.UP, null, secondGatewayConfig) { sent += it }
+
+        assertNull(now)
+        assertTrue(sent.isEmpty())
     }
 
     @Test
@@ -89,6 +130,7 @@ class ServerSwitchTest {
             val sent = mutableListOf<List<Peer>>()
 
             val now = replaceTunnelPeers(
+                Tunnel.State.UP,
                 parseConfig(config()),
                 config(interfaceLines = lines, publicKey = secondGateway),
             ) { sent += it }
@@ -103,7 +145,7 @@ class ServerSwitchTest {
         val sent = mutableListOf<List<Peer>>()
 
         assertFailsWith<BadConfigException> {
-            replaceTunnelPeers(parseConfig(config()), config(publicKey = "not a key")) { sent += it }
+            replaceTunnelPeers(Tunnel.State.UP, parseConfig(config()), config(publicKey = "not a key")) { sent += it }
         }
 
         assertTrue(sent.isEmpty())
@@ -114,7 +156,7 @@ class ServerSwitchTest {
         val refusal = IllegalStateException("refused")
 
         val thrown = assertFailsWith<IllegalStateException> {
-            replaceTunnelPeers(parseConfig(config()), secondGatewayConfig) { throw refusal }
+            replaceTunnelPeers(Tunnel.State.UP, parseConfig(config()), secondGatewayConfig) { throw refusal }
         }
 
         assertEquals(refusal, thrown)

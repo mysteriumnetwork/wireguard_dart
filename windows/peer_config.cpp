@@ -6,6 +6,7 @@
 #include <cctype>
 #include <cstring>
 #include <functional>
+#include <map>
 
 namespace wireguard_dart {
 
@@ -114,6 +115,35 @@ bool ParseAllowedIp(const std::string &text, AllowedIp *allowed) {
   }
   allowed->cidr = static_cast<BYTE>(cidr);
   return true;
+}
+
+// The entries of a comma-separated value, trimmed, without empty ones.
+std::vector<std::string> SplitList(const std::string &value) {
+  std::vector<std::string> entries;
+  size_t entry_start = 0;
+  while (entry_start <= value.size()) {
+    size_t entry_end = value.find(',', entry_start);
+    if (entry_end == std::string::npos) {
+      entry_end = value.size();
+    }
+    const std::string entry = Trim(value.substr(entry_start, entry_end - entry_start));
+    entry_start = entry_end + 1;
+    if (!entry.empty()) {
+      entries.push_back(entry);
+    }
+  }
+  return entries;
+}
+
+// An address, with or without its prefix, spelled one way; anything else as written.
+std::string CanonicalEntry(const std::string &entry) {
+  AllowedIp parsed{};
+  char text[INET6_ADDRSTRLEN] = {};
+  if (!ParseAllowedIp(entry, &parsed) ||
+      inet_ntop(parsed.family, parsed.address.data(), text, sizeof(text)) == nullptr) {
+    return entry;
+  }
+  return std::string(text) + "/" + std::to_string(parsed.cidr);
 }
 
 // `address:port`, with the address in brackets when it is IPv6.
@@ -230,17 +260,7 @@ PeerConfigResult ParsePeerConfig(const std::string &wg_quick_config) {
       }
       peer.persistent_keepalive = static_cast<WORD>(seconds);
     } else if (name == "allowedips") {
-      size_t entry_start = 0;
-      while (entry_start <= value.size()) {
-        size_t entry_end = value.find(',', entry_start);
-        if (entry_end == std::string::npos) {
-          entry_end = value.size();
-        }
-        const std::string entry = Trim(value.substr(entry_start, entry_end - entry_start));
-        entry_start = entry_end + 1;
-        if (entry.empty()) {
-          continue;
-        }
+      for (const std::string &entry : SplitList(value)) {
         AllowedIp allowed{};
         if (!ParseAllowedIp(entry, &allowed)) {
           return Refused("AllowedIPs has an entry that is not an address or a network.");
@@ -260,26 +280,38 @@ PeerConfigResult ParsePeerConfig(const std::string &wg_quick_config) {
 }
 
 std::string InterfaceSettings(const std::string &wg_quick_config) {
-  std::vector<std::string> lines;
+  std::map<std::string, std::vector<std::string>> values;
   for (const Setting &setting : ReadSettings(wg_quick_config)) {
     if (setting.section != "[interface]" || setting.name.empty()) {
       continue;
     }
     if (setting.name == "privatekey") {
       // A digest, so the key itself is not kept.
-      lines.push_back("keyhash=" + std::to_string(std::hash<std::string>{}(setting.value)));
+      values["keyhash"].push_back(std::to_string(std::hash<std::string>{}(setting.value)));
       continue;
     }
-    std::string value = Lower(setting.value);
-    value.erase(std::remove_if(value.begin(), value.end(), [](unsigned char c) { return std::isspace(c) != 0; }),
-                value.end());
-    lines.push_back(setting.name + "=" + value);
+    std::vector<std::string> &entries = values[setting.name];
+    if (setting.name == "address" || setting.name == "dns") {
+      for (const std::string &entry : SplitList(setting.value)) {
+        entries.push_back(CanonicalEntry(entry));
+      }
+    } else {
+      entries.push_back(setting.value);
+    }
   }
-  std::sort(lines.begin(), lines.end());
+  // The adapter's addresses are a set; the resolvers keep their order.
+  const auto addresses = values.find("address");
+  if (addresses != values.end()) {
+    std::sort(addresses->second.begin(), addresses->second.end());
+  }
 
   std::string settings;
-  for (const std::string &line : lines) {
-    settings += line + "\n";
+  for (const auto &[name, entries] : values) {
+    settings += name + "=";
+    for (size_t i = 0; i < entries.size(); i++) {
+      settings += (i == 0 ? "" : ",") + entries[i];
+    }
+    settings += "\n";
   }
   return settings;
 }

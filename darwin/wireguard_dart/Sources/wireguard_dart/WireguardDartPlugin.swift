@@ -205,7 +205,9 @@ public class WireguardDartPlugin: NSObject, FlutterPlugin {
             guard let session = vpnManager?.connection as? NETunnelProviderSession,
                 session.status == .connected || session.status == .reasserting
             else {
-                fail("no connected tunnel")
+                // Nothing to move in place, as on Android and Windows: the caller connects instead.
+                Logger.main.debug("switchServer: no connected tunnel")
+                result(false)
                 return
             }
             send(
