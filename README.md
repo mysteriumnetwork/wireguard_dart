@@ -153,6 +153,14 @@ elevated — `connect()` calls `CreateService`. `wireguard_svc.exe`, `tunnel.dll
 are bundled and copied next to the app executable at build time. `nativeInit()` also stops and
 disables the `RemoteAccess` service, which conflicts with WireGuard routing.
 
+A running service keeps the configuration it was started with, so `connect()` first stops a tunnel
+service that is still running, starting or stopping, then starts it with the new configuration.
+`connect()` blocks the platform thread meanwhile, so the restart, including any wait for a tunnel
+that is still starting, gets about 4 seconds. Past that, `connect()` fails with a
+`SERVICE_EXCEPTION` whose message starts with the reason, for example `Service still stopping when
+the wait timed out, so the tunnel service could not be restarted with the new config`. A stop that
+was already sent keeps going, so a later `connect()` usually succeeds.
+
 ## Tunnel statistics
 
 `getTunnelStatistics()` returns `TunnelStatistics?` — `totalDownload` (rx), `totalUpload` (tx) and
