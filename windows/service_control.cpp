@@ -11,9 +11,14 @@ namespace wireguard_dart {
 
 namespace {
 
-// Under a 15 s connect timeout, leaving room for the start itself.
-constexpr DWORD kRestartStopTimeoutMs = 10000;
-constexpr DWORD kStartPendingPollMs = 250;
+// The platform thread, which also runs Dart, blocks meanwhile; Windows marks the window hung at 5 s.
+constexpr DWORD kRestartTimeoutMs = 4000;
+constexpr DWORD kRestartPollMs = 100;
+
+// Reason first: analytics keep only the start of the message.
+std::string NotRestarted(const std::string &reason) {
+  return reason + ", so the tunnel service could not be restarted with the new config";
+}
 
 }  // namespace
 
@@ -94,8 +99,9 @@ void ServiceControl::Start() {
   // Started again after the stop above, so stop it once more and retry.
   StopForRestart(restart_began);
   if (!TryStart()) {
-    throw ServiceControlException("Failed to start the service: it was started again while restarting",
-                                  ERROR_SERVICE_ALREADY_RUNNING);
+    SetLastError(ERROR_SERVICE_ALREADY_RUNNING);
+    throw ServiceControlException(
+        NotRestarted(ErrorWithCode("Already running after the stop", ERROR_SERVICE_ALREADY_RUNNING)));
   }
 }
 
@@ -127,26 +133,25 @@ bool ServiceControl::TryStart() {
   return true;
 }
 
-// Stops the instance still up, within kRestartStopTimeoutMs of restart_began.
+// Stops the instance still up, within kRestartTimeoutMs of restart_began.
 void ServiceControl::StopForRestart(DWORD restart_began) {
   try {
     // A service still starting may not take a stop yet, so let it finish first.
     while (Status() == ConnectionStatus::connecting) {
-      if (GetTickCount() - restart_began > kRestartStopTimeoutMs) {
+      if (GetTickCount() - restart_began > kRestartTimeoutMs) {
         SetLastError(ERROR_TIMEOUT);
-        throw ServiceControlException("Timed out waiting for the service to finish starting");
+        throw ServiceControlException("Service still starting when the wait timed out");
       }
-      Sleep(kStartPendingPollMs);
+      Sleep(kRestartPollMs);
     }
     const DWORD elapsed = GetTickCount() - restart_began;
-    Stop(elapsed < kRestartStopTimeoutMs ? kRestartStopTimeoutMs - elapsed : 0);
+    Stop(elapsed < kRestartTimeoutMs ? kRestartTimeoutMs - elapsed : 0, kRestartPollMs);
   } catch (const std::exception &e) {
-    throw ServiceControlException(std::string("Could not stop the running tunnel service to apply the new config: ") +
-                                  e.what());
+    throw ServiceControlException(NotRestarted(e.what()));
   }
 }
 
-void ServiceControl::Stop(DWORD timeout_ms) {
+void ServiceControl::Stop(DWORD timeout_ms, DWORD poll_ms) {
   SC_HANDLE service_manager = OpenSCManager(NULL, NULL, SC_MANAGER_ALL_ACCESS);
   if (service_manager == NULL) {
     throw ServiceControlException("Failed to open service manager", GetLastError());
@@ -173,18 +178,15 @@ void ServiceControl::Stop(DWORD timeout_ms) {
   }
 
   DWORD start_time = GetTickCount();
-  DWORD wait_time;
   while (service_status.dwCurrentState == SERVICE_STOP_PENDING) {
-    // Sometimes dwWaitHint gives unreasonably large values (e.g. 120s), thus just checking every 1s.
+    // Sometimes dwWaitHint gives unreasonably large values (e.g. 120s), thus just checking every poll_ms.
     // Original logic:
     // wait_time = service_status.dwWaitHint / 10;
     // if (wait_time < 1000)
     //   wait_time = 1000;
     // else if (wait_time > 10000)
     //   wait_time = 10000;
-    wait_time = 1000;
-
-    Sleep(wait_time);
+    Sleep(poll_ms);
 
     if (!QueryServiceStatusEx(service, SC_STATUS_PROCESS_INFO, (LPBYTE)&service_status, sizeof(SERVICE_STATUS_PROCESS),
                               &service_status_bytes_needed)) {
@@ -203,7 +205,7 @@ void ServiceControl::Stop(DWORD timeout_ms) {
       CloseServiceHandle(service);
       CloseServiceHandle(service_manager);
       SetLastError(ERROR_TIMEOUT);
-      throw ServiceControlException("Timed out waiting for the service to stop");
+      throw ServiceControlException("Service still stopping when the wait timed out");
     }
   }
   if (!ControlService(service, SERVICE_CONTROL_STOP, (LPSERVICE_STATUS)&service_status)) {
@@ -213,10 +215,10 @@ void ServiceControl::Stop(DWORD timeout_ms) {
   }
 
   while (service_status.dwCurrentState != SERVICE_STOPPED) {
-    // Sometimes dwWaitHint gives unreasonably large values (e.g. 120s), thus just checking every 1s.
+    // Sometimes dwWaitHint gives unreasonably large values (e.g. 120s), thus just checking every poll_ms.
     // Original logic:
     // Sleep(service_status.dwWaitHint);
-    Sleep(1000);
+    Sleep(poll_ms);
 
     if (!QueryServiceStatusEx(service, SC_STATUS_PROCESS_INFO, (LPBYTE)&service_status, sizeof(SERVICE_STATUS_PROCESS),
                               &service_status_bytes_needed)) {
@@ -235,7 +237,7 @@ void ServiceControl::Stop(DWORD timeout_ms) {
       CloseServiceHandle(service);
       CloseServiceHandle(service_manager);
       SetLastError(ERROR_TIMEOUT);
-      throw ServiceControlException("Timed out waiting for the service to stop");
+      throw ServiceControlException("Service still stopping when the wait timed out");
     }
   }
 

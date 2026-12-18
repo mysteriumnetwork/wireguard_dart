@@ -14,6 +14,7 @@ struct CreateArgs {
 class ServiceControl {
  public:
   static constexpr DWORD kStopTimeoutMs = 15000;
+  static constexpr DWORD kStopPollMs = 1000;
 
   const std::wstring service_name_;
 
@@ -22,7 +23,7 @@ class ServiceControl {
   void Create(CreateArgs args);
   // Restarts an instance that is still up, since it keeps the config it started with.
   void Start();
-  void Stop(DWORD timeout_ms = kStopTimeoutMs);
+  void Stop(DWORD timeout_ms = kStopTimeoutMs, DWORD poll_ms = kStopPollMs);
   void Disable();
   ConnectionStatus Status();
 

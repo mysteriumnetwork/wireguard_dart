@@ -155,8 +155,11 @@ disables the `RemoteAccess` service, which conflicts with WireGuard routing.
 
 A running service keeps the configuration it was started with, so `connect()` first stops a tunnel
 service that is still running, starting or stopping, then starts it with the new configuration.
-That stop gets 10 seconds; past that, `connect()` fails with a `SERVICE_EXCEPTION` that says the
-running tunnel could not be stopped.
+`connect()` blocks the platform thread meanwhile, so the restart, including any wait for a tunnel
+that is still starting, gets about 4 seconds. Past that, `connect()` fails with a
+`SERVICE_EXCEPTION` whose message starts with the reason, for example `Service still stopping when
+the wait timed out, so the tunnel service could not be restarted with the new config`. A stop that
+was already sent keeps going, so a later `connect()` usually succeeds.
 
 ## Tunnel statistics
 
