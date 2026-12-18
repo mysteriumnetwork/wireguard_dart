@@ -13,15 +13,22 @@ struct CreateArgs {
 
 class ServiceControl {
  public:
+  static constexpr DWORD kStopTimeoutMs = 15000;
+
   const std::wstring service_name_;
 
   ServiceControl(const std::wstring service_name) : service_name_(service_name) {}
 
   void Create(CreateArgs args);
+  // Restarts an instance that is still up, since it keeps the config it started with.
   void Start();
-  void Stop();
+  void Stop(DWORD timeout_ms = kStopTimeoutMs);
   void Disable();
   ConnectionStatus Status();
+
+ private:
+  bool TryStart();
+  void StopForRestart(DWORD restart_began);
 };
 
 }  // namespace wireguard_dart

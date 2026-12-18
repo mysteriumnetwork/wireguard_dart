@@ -9,20 +9,23 @@
 
 namespace wireguard_dart {
 
+namespace {
+
+// Under a 15 s connect timeout, leaving room for the start itself.
+constexpr DWORD kRestartStopTimeoutMs = 10000;
+constexpr DWORD kStartPendingPollMs = 250;
+
+}  // namespace
+
 class ServiceControlException : public std::exception {
  private:
-  char *message_;
-  unsigned long *error_code_;
+  std::string message_;
 
  public:
-  ServiceControlException(char *msg) : message_(msg) {}
-  ServiceControlException(char *msg, unsigned long errc) : message_(msg), error_code_(&errc) {}
-  const char *what() {
-    if (error_code_ != NULL) {
-      return ErrorWithCode(message_, *error_code_).c_str();
-    }
-    return message_;
-  }
+  explicit ServiceControlException(const std::string &msg) : message_(msg) {}
+  ServiceControlException(const std::string &msg, unsigned long errc) : message_(ErrorWithCode(msg.c_str(), errc)) {}
+  // Const, so a catch of std::exception reaches it rather than the base "unknown".
+  const char *what() const noexcept override { return message_.c_str(); }
 };
 
 void ServiceControl::Create(CreateArgs args) {
@@ -83,6 +86,21 @@ void ServiceControl::Create(CreateArgs args) {
 }
 
 void ServiceControl::Start() {
+  const DWORD restart_began = GetTickCount();
+  StopForRestart(restart_began);
+  if (TryStart()) {
+    return;
+  }
+  // Started again after the stop above, so stop it once more and retry.
+  StopForRestart(restart_began);
+  if (!TryStart()) {
+    throw ServiceControlException("Failed to start the service: it was started again while restarting",
+                                  ERROR_SERVICE_ALREADY_RUNNING);
+  }
+}
+
+// False when an instance is already running; throws on any other failure.
+bool ServiceControl::TryStart() {
   SC_HANDLE service_manager = OpenSCManager(NULL, NULL, SC_MANAGER_ALL_ACCESS);
   if (service_manager == NULL) {
     throw ServiceControlException("Failed to open service manager", GetLastError());
@@ -95,16 +113,40 @@ void ServiceControl::Start() {
   }
 
   if (!StartService(service, 0, NULL)) {
+    const DWORD error_code = GetLastError();
     CloseServiceHandle(service);
     CloseServiceHandle(service_manager);
-    throw ServiceControlException("Failed to start the service", GetLastError());
+    if (error_code == ERROR_SERVICE_ALREADY_RUNNING) {
+      return false;
+    }
+    throw ServiceControlException("Failed to start the service", error_code);
   }
 
   CloseServiceHandle(service);
   CloseServiceHandle(service_manager);
+  return true;
 }
 
-void ServiceControl::Stop() {
+// Stops the instance still up, within kRestartStopTimeoutMs of restart_began.
+void ServiceControl::StopForRestart(DWORD restart_began) {
+  try {
+    // A service still starting may not take a stop yet, so let it finish first.
+    while (Status() == ConnectionStatus::connecting) {
+      if (GetTickCount() - restart_began > kRestartStopTimeoutMs) {
+        SetLastError(ERROR_TIMEOUT);
+        throw ServiceControlException("Timed out waiting for the service to finish starting");
+      }
+      Sleep(kStartPendingPollMs);
+    }
+    const DWORD elapsed = GetTickCount() - restart_began;
+    Stop(elapsed < kRestartStopTimeoutMs ? kRestartStopTimeoutMs - elapsed : 0);
+  } catch (const std::exception &e) {
+    throw ServiceControlException(std::string("Could not stop the running tunnel service to apply the new config: ") +
+                                  e.what());
+  }
+}
+
+void ServiceControl::Stop(DWORD timeout_ms) {
   SC_HANDLE service_manager = OpenSCManager(NULL, NULL, SC_MANAGER_ALL_ACCESS);
   if (service_manager == NULL) {
     throw ServiceControlException("Failed to open service manager", GetLastError());
@@ -131,7 +173,6 @@ void ServiceControl::Stop() {
   }
 
   DWORD start_time = GetTickCount();
-  DWORD wait_for_stop_timeout = 15000;
   DWORD wait_time;
   while (service_status.dwCurrentState == SERVICE_STOP_PENDING) {
     // Sometimes dwWaitHint gives unreasonably large values (e.g. 120s), thus just checking every 1s.
@@ -158,10 +199,11 @@ void ServiceControl::Stop() {
       return;
     }
 
-    if (GetTickCount() - start_time > wait_for_stop_timeout) {
+    if (GetTickCount() - start_time > timeout_ms) {
       CloseServiceHandle(service);
       CloseServiceHandle(service_manager);
-      throw ServiceControlException("Disconnect timed out");
+      SetLastError(ERROR_TIMEOUT);
+      throw ServiceControlException("Timed out waiting for the service to stop");
     }
   }
   if (!ControlService(service, SERVICE_CONTROL_STOP, (LPSERVICE_STATUS)&service_status)) {
@@ -189,10 +231,11 @@ void ServiceControl::Stop() {
       return;
     }
 
-    if (GetTickCount() - start_time > wait_for_stop_timeout) {
+    if (GetTickCount() - start_time > timeout_ms) {
       CloseServiceHandle(service);
       CloseServiceHandle(service_manager);
-      throw ServiceControlException("Disconnect timed out");
+      SetLastError(ERROR_TIMEOUT);
+      throw ServiceControlException("Timed out waiting for the service to stop");
     }
   }
 

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- windows: `connect()` restarts a tunnel service that is still running, starting or stopping, instead of failing with Windows error 1056 (`ERROR_SERVICE_ALREADY_RUNNING`), so the new configuration takes effect
+- windows: service control errors carry their message instead of `unknown`
+
 ## [0.6.1](https://github.com/mysteriumnetwork/wireguard_dart/tree/0.6.0) (2024-02-12)
 
 - android/darwin: Fix first connect failing
