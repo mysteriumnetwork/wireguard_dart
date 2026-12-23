@@ -279,14 +279,15 @@ std::string GetLastErrorAsString(DWORD error_code) {
     return "No error.";
   }
 
-  LPSTR message_buffer = nullptr;
+  // Not the A version: its text is in the ANSI code page, and Dart decodes channel strings as UTF-8.
+  LPWSTR message_buffer = nullptr;
   size_t size =
-      FormatMessageA(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL,
-                     error_code, MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT), (LPSTR)&message_buffer, 0, NULL);
+      FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL,
+                     error_code, MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT), (LPWSTR)&message_buffer, 0, NULL);
 
   std::string message;
   if (size != 0 && message_buffer != nullptr) {
-    message.assign(message_buffer, size);
+    message = wireguard_dart::WideToUtf8(std::wstring(message_buffer, size));
     LocalFree(message_buffer);
   } else {
     message = "Unknown error code: " + std::to_string(error_code);
