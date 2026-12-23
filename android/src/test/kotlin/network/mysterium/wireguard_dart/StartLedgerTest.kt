@@ -69,6 +69,18 @@ class StartLedgerTest {
         assertFalse(ledger.inForeground)
     }
 
+    /** onStartCommand's stop when startForeground() failed must not take a queued start with it. */
+    @Test
+    fun `a start that could not enter the foreground leaves a queued one alone`() {
+        val service = FakeService()
+        val failed = service.issueStart()
+        service.issueStart()
+
+        assertFalse(StartLedger().end(service, failed))
+        assertFalse(service.crashed)
+        assertTrue(service.startRequested)
+    }
+
     private fun connected(service: FakeService) = StartLedger().apply {
         service.issueStart()
         service.startForeground()

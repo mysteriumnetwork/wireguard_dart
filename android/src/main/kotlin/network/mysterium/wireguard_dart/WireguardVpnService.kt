@@ -80,12 +80,12 @@ class WireguardWrapperService : GoBackend.VpnService() {
         }
 
         if (!starts.inForeground) {
-            // Foreground was never successfully established (onCreate's attempt failed and this one
-            // did too), so the startForegroundService() contract is unmet. Stop rather than risk
-            // ForegroundServiceDidNotStartInTimeException. A failed re-assert while already in the
-            // foreground is harmless and intentionally does not stop a working tunnel.
+            // Not in the foreground (onCreate's attempt failed, or a disconnect left it) and this
+            // attempt failed too, so the startForegroundService() contract is unmet. A failed
+            // re-assert while already in the foreground is harmless and does not stop a working
+            // tunnel. A later start keeps the service, to promote it itself.
             Log.w(serviceTag, "Unable to enter foreground in onStartCommand, stopping service")
-            stopSelf()
+            starts.end(host, startId)
             return START_NOT_STICKY
         }
 
