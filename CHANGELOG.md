@@ -3,7 +3,7 @@
 ## Unreleased
 
 - windows: `connect()` restarts a tunnel service that is still running, starting or stopping, instead of failing with Windows error 1056 (`ERROR_SERVICE_ALREADY_RUNNING`), so the new configuration takes effect; the restart gets about 4 seconds
-- windows: service control errors carry their message instead of `unknown`
+- windows: service control errors carry their message instead of `unknown`, and the failed call's Windows error code once
 - windows: a stop that times out reports `Service still stopping when the wait timed out` with Windows error 1460 (`ERROR_TIMEOUT`) instead of `Disconnect timed out`
 
 ## [0.6.1](https://github.com/mysteriumnetwork/wireguard_dart/tree/0.6.0) (2024-02-12)

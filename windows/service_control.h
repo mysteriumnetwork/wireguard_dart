@@ -1,6 +1,7 @@
 #ifndef WIREGUARD_DART_SERVICE_CONTROL_H
 #define WIREGUARD_DART_SERVICE_CONTROL_H
 
+#include <exception>
 #include <string>
 
 #include "connection_status.h"
@@ -9,6 +10,22 @@ namespace wireguard_dart {
 
 struct CreateArgs {
   std::wstring description, executable_and_args, dependencies;
+};
+
+// Keeps the Windows error code of the failed call: GetLastError() can change before the catch.
+class ServiceControlException : public std::exception {
+ public:
+  ServiceControlException(const std::string &msg, DWORD errc);
+
+  // The reason with the code. Const, so a catch of std::exception reaches it rather than the base "unknown".
+  const char *what() const noexcept override { return message_.c_str(); }
+  const std::string &reason() const noexcept { return reason_; }
+  DWORD error_code() const noexcept { return error_code_; }
+
+ private:
+  std::string reason_;
+  DWORD error_code_;
+  std::string message_;
 };
 
 class ServiceControl {
