@@ -95,13 +95,13 @@ void WireguardDartPlugin::HandleMethodCall(const flutter::MethodCall<flutter::En
     try {
       remoteAccessService.Stop();
     } catch (std::exception &e) {
-      result->Error(std::string("Could not stop packet forwarding: ").append(e.what()));
+      result->Error("SERVICE_EXCEPTION", std::string("Could not stop packet forwarding: ").append(e.what()));
       return;
     }
     try {
       remoteAccessService.Disable();
     } catch (std::exception &e) {
-      result->Error(std::string("Could not disable packet forwarding: ").append(e.what()));
+      result->Error("SERVICE_EXCEPTION", std::string("Could not disable packet forwarding: ").append(e.what()));
       return;
     }
     result->Success();
@@ -174,7 +174,7 @@ void WireguardDartPlugin::HandleMethodCall(const flutter::MethodCall<flutter::En
       csa.dependencies = L"Nsi\0TcpIp\0";
       tunnel_service->Create(csa);
     } catch (std::exception &e) {
-      result->Error(std::string(e.what()));
+      result->Error("SERVICE_EXCEPTION", e.what());
       return;
     }
     this->connection_status_observer_.get()->StartObserving(L"");
@@ -243,7 +243,7 @@ void WireguardDartPlugin::HandleMethodCall(const flutter::MethodCall<flutter::En
       auto status = tunnel_service->Status();
       result->Success(ConnectionStatusToString(status));
     } catch (std::exception &e) {
-      result->Error(std::string(e.what()));
+      result->Error("SERVICE_EXCEPTION", e.what());
     }
     return;
   }
