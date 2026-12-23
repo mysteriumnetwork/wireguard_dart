@@ -23,3 +23,59 @@ jobs:
       - run: flutter pub get
       - run: dart run build_runner build --verbose --delete-conflicting-outputs
       - run: flutter test
+
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v3
+
+      # The example's Gradle 8.14 and AGP need 17.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version-file: .fvmrc
+
+      # Nothing else compiles the plugin's Kotlin or runs its unit tests.
+      - name: Build the example and run the Kotlin tests
+        run: |
+          cd example && flutter build apk --debug
+          cd android && ./gradlew :wireguard_dart:testDebugUnitTest
+
+  apple:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v3
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version-file: .fvmrc
+          cache: true
+      # The plugin and WireGuardKit come in as Swift packages, as in the app.
+      - run: flutter config --enable-swift-package-manager
+
+      # Signing is off: no runner identity can sign the example's NetworkExtension entitlement.
+      - name: Swift tests on macOS
+        working-directory: example
+        run: |
+          flutter build macos --debug --config-only
+          cd macos
+          xcodebuild test -workspace Runner.xcworkspace -scheme Runner \
+            -destination 'platform=macOS' \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=
+
+      - name: Swift tests on an iOS simulator
+        working-directory: example
+        run: |
+          flutter build ios --debug --config-only --no-codesign
+          sim=$(xcrun simctl list devices available -j | jq -r '.devices | to_entries
+            | sort_by(.key) | reverse | map(.value[] | select(.name | startswith("iPhone")))
+            | .[0].udid')
+          cd ios
+          xcodebuild test -workspace Runner.xcworkspace -scheme Runner \
+            -destination "id=$sim" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=
