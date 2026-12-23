@@ -26,8 +26,8 @@ jobs:
             exit_code: 2
             folder: 1-old-0.9.18
           - name: fixed
-            ref: 17a942570835f67491aa2c88060dca25ee14ae0f
-            label: fixed 17a9425
+            ref: 137e7d1340ea4973f9b74e6c86ddbb138da63a2a
+            label: fixed 137e7d1
             expectation: PASS
             exit_code: 0
             folder: 2-fixed
@@ -97,7 +97,7 @@ jobs:
           $exe = Resolve-Path "out/${{ matrix.folder }}/1056-test-${{ matrix.name }}.exe"
           $app = Start-Process $exe -ArgumentList '--auto', $log -PassThru
           $null = $app.Handle
-          $done = $app.WaitForExit(240000)
+          $done = $app.WaitForExit(330000)
           if (Test-Path $log) { Get-Content $log }
           if (-not $done) {
             sc.exe queryex Wireguard_Dart_Example

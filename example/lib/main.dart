@@ -204,8 +204,28 @@ class _TestAppState extends State<TestApp> {
     _say('sc delete: ${'${deleted.stdout}'.trim()}');
   }
 
+  /// How long restarts take, for judging the plugin's limits. Does not change the result.
+  Future<void> _measure() async {
+    for (final (name, pauseMs) in const [
+      ('while connected', 3000),
+      ('right after a connect', 0),
+      ('0.5 s after a connect', 500),
+      ('1 s after a connect', 1000),
+      ('2 s after a connect', 2000),
+    ]) {
+      _say('--- Timing: three connects, each $name');
+      for (var i = 0; i < 3; i++) {
+        final (address, error) = await _connect();
+        if (i == 2 && error == null) await _upWith(address);
+        await Future<void>.delayed(Duration(milliseconds: pauseMs));
+      }
+      await _disconnect();
+    }
+  }
+
   Future<void> _auto(String path) async {
     final outcome = await _test();
+    if (outcome == Outcome.pass) await _measure();
     await _cleanUp();
     await File(path).writeAsString('${_log.join('\n')}\n', flush: true);
     exit(outcome.exitCode);
