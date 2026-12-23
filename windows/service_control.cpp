@@ -33,8 +33,8 @@ bool StopRefused(DWORD error_code) {
 
 }  // namespace
 
-ServiceControlException::ServiceControlException(const std::string &msg, DWORD errc)
-    : reason_(msg), error_code_(errc), message_(ErrorWithCode(msg.c_str(), errc)) {}
+ServiceControlException::ServiceControlException(const std::string &msg, DWORD errc, bool starting)
+    : reason_(msg), error_code_(errc), refused_starting_(starting), message_(ErrorWithCode(msg.c_str(), errc)) {}
 
 void ServiceControl::Create(CreateArgs args) {
   SC_HANDLE service_manager = OpenSCManager(NULL, NULL, SC_MANAGER_ALL_ACCESS);
@@ -144,20 +144,17 @@ bool ServiceControl::TryStart() {
 // Stops the instance still up, within kRestartTimeoutMs of restart_began.
 void ServiceControl::StopForRestart(DWORD restart_began) {
   for (;;) {
-    bool starting = false;
     try {
       // A service still starting may refuse a stop, so let it finish first. A stuck one is sent the stop anyway.
-      starting = Status() == ConnectionStatus::connecting;
-      while (starting && GetTickCount() - restart_began < kStartWaitMs) {
+      while (Status() == ConnectionStatus::connecting && GetTickCount() - restart_began < kStartWaitMs) {
         Sleep(kRestartPollMs);
-        starting = Status() == ConnectionStatus::connecting;
       }
       const DWORD elapsed = GetTickCount() - restart_began;
       Stop(elapsed < kRestartTimeoutMs ? kRestartTimeoutMs - elapsed : 0, kRestartPollMs, kMinStopMs);
       return;
     } catch (const ServiceControlException &e) {
-      // It may accept the stop once it gets further.
-      if (!starting || !StopRefused(e.error_code()) || GetTickCount() - restart_began >= kStopRetryMs) {
+      // A service that refused because it is starting, perhaps only since the wait above, may accept the stop later.
+      if (!e.refused_starting() || GetTickCount() - restart_began >= kStopRetryMs) {
         throw ServiceControlException(NotRestarted(e.reason()), e.error_code());
       }
     }
@@ -242,7 +239,8 @@ void ServiceControl::Stop(DWORD timeout_ms, DWORD poll_ms, DWORD min_stop_ms) {
       CloseServiceHandle(service_manager);
       const bool refused_starting = state == SERVICE_START_PENDING && StopRefused(error_code);
       throw ServiceControlException(
-          refused_starting ? "Service still starting and refused the stop" : "Stop service command failed", error_code);
+          refused_starting ? "Service still starting and refused the stop" : "Stop service command failed", error_code,
+          refused_starting);
     }
   }
 
