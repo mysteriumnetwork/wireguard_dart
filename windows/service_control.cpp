@@ -39,7 +39,8 @@ ServiceControlException::ServiceControlException(const std::string &msg, DWORD e
 void ServiceControl::Create(CreateArgs args) {
   SC_HANDLE service_manager = OpenSCManager(NULL, NULL, SC_MANAGER_ALL_ACCESS);
   if (service_manager == NULL) {
-    throw ServiceControlException("Failed to open service manager", GetLastError());
+    const DWORD error_code = GetLastError();
+    throw ServiceControlException("Failed to open service manager", error_code);
   }
 
   // Attempt to open and re-configure existing service by name.
@@ -114,7 +115,8 @@ void ServiceControl::Start() {
 bool ServiceControl::TryStart() {
   SC_HANDLE service_manager = OpenSCManager(NULL, NULL, SC_MANAGER_ALL_ACCESS);
   if (service_manager == NULL) {
-    throw ServiceControlException("Failed to open service manager", GetLastError());
+    const DWORD error_code = GetLastError();
+    throw ServiceControlException("Failed to open service manager", error_code);
   }
 
   SC_HANDLE service = OpenService(service_manager, this->service_name_.c_str(), SC_MANAGER_ALL_ACCESS);
@@ -167,7 +169,8 @@ void ServiceControl::Stop(DWORD timeout_ms, DWORD poll_ms, DWORD min_stop_ms) {
   const DWORD start_time = GetTickCount();
   SC_HANDLE service_manager = OpenSCManager(NULL, NULL, SC_MANAGER_ALL_ACCESS);
   if (service_manager == NULL) {
-    throw ServiceControlException("Failed to open service manager", GetLastError());
+    const DWORD error_code = GetLastError();
+    throw ServiceControlException("Failed to open service manager", error_code);
   }
 
   SC_HANDLE service = OpenService(service_manager, &service_name_[0], SERVICE_STOP | SERVICE_QUERY_STATUS);
@@ -277,7 +280,8 @@ void ServiceControl::Stop(DWORD timeout_ms, DWORD poll_ms, DWORD min_stop_ms) {
 void ServiceControl::Disable() {
   SC_HANDLE service_manager = OpenSCManager(NULL, NULL, SC_MANAGER_ALL_ACCESS);
   if (service_manager == NULL) {
-    throw ServiceControlException("Failed to open service manager", GetLastError());
+    const DWORD error_code = GetLastError();
+    throw ServiceControlException("Failed to open service manager", error_code);
   }
 
   SC_HANDLE service = OpenService(service_manager, &service_name_[0], SERVICE_CHANGE_CONFIG);
@@ -299,7 +303,8 @@ void ServiceControl::Disable() {
 ConnectionStatus ServiceControl::Status() {
   SC_HANDLE service_manager = OpenSCManager(NULL, NULL, SC_MANAGER_ALL_ACCESS);
   if (service_manager == NULL) {
-    throw ServiceControlException("Failed to open service manager", GetLastError());
+    const DWORD error_code = GetLastError();
+    throw ServiceControlException("Failed to open service manager", error_code);
   }
 
   SC_HANDLE service = OpenService(service_manager, &service_name_[0], SERVICE_QUERY_STATUS);
