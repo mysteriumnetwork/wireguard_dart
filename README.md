@@ -169,9 +169,9 @@ service that is still starting can use up 2. If that is not enough, `connect()` 
 
 The limit covers only that stop. Writing the config, configuring the service and `StartService`,
 which waits for the service process to register with Windows, come on top. Windows can also hold a
-single `StartService` or `ControlService` call for up to 30 seconds while another service is busy. So
-on a slow machine `connect()` can still block for longer than the 5 seconds after which Windows marks
-the window Not Responding.
+single `StartService` or `ControlService` call for up to 30 seconds while any service, this one
+included, is slow to answer a control. So on a slow machine or with a hung service `connect()` can
+still block for longer than the 5 seconds after which Windows marks the window Not Responding.
 
 ## Tunnel statistics
 
