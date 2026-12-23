@@ -18,7 +18,13 @@ class WireguardWrapperService : GoBackend.VpnService() {
     private val scope = CoroutineScope(Job() + Dispatchers.Main)
     private lateinit var notificationHelper: NotificationHelper
     private var updateJob: Job? = null
-    private var startedInForeground = false
+    private val starts = StartLedger()
+    private val host = object : StartLedger.Host {
+        override fun stopSelfResult(startId: Int) =
+            this@WireguardWrapperService.stopSelfResult(startId)
+
+        override fun leaveForeground() = this@WireguardWrapperService.stopForeground(true)
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -31,7 +37,7 @@ class WireguardWrapperService : GoBackend.VpnService() {
         // ForegroundServiceDidNotStartInTimeException if startForeground() is not called in time.
         // Doing it here (instead of only in onStartCommand) guarantees we beat the deadline even
         // when the main thread is busy or onStartCommand is delayed.
-        startedInForeground = notificationHelper.startForegroundSafely(
+        starts.inForeground = notificationHelper.startForegroundSafely(
             this,
             NotificationHelper.NOTIFICATION_ID,
             notificationHelper.buildTunnelNotification(
@@ -41,7 +47,7 @@ class WireguardWrapperService : GoBackend.VpnService() {
             )
         )
 
-        if (!startedInForeground) {
+        if (!starts.inForeground) {
             // The startForegroundService() contract can no longer be met. Stop now: a destroying
             // service makes the system's foreground-timeout handler bail out, so we avoid the
             // ForegroundServiceDidNotStartInTimeException instead of lingering with an unmet contract.
@@ -70,16 +76,16 @@ class WireguardWrapperService : GoBackend.VpnService() {
                 )
             )
         ) {
-            startedInForeground = true
+            starts.inForeground = true
         }
 
-        if (!startedInForeground) {
-            // Foreground was never successfully established (onCreate's attempt failed and this one
-            // did too), so the startForegroundService() contract is unmet. Stop rather than risk
-            // ForegroundServiceDidNotStartInTimeException. A failed re-assert while already in the
-            // foreground is harmless and intentionally does not stop a working tunnel.
+        if (!starts.inForeground) {
+            // Not in the foreground (onCreate's attempt failed, or a disconnect left it) and this
+            // attempt failed too, so the startForegroundService() contract is unmet. A failed
+            // re-assert while already in the foreground is harmless and does not stop a working
+            // tunnel. A later start keeps the service, to promote it itself.
             Log.w(serviceTag, "Unable to enter foreground in onStartCommand, stopping service")
-            stopSelf()
+            starts.end(host, startId)
             return START_NOT_STICKY
         }
 
@@ -102,9 +108,11 @@ class WireguardWrapperService : GoBackend.VpnService() {
                 }
 
                 if (startedTunnel && status == ConnectionStatus.disconnected) {
-                    Log.d(serviceTag, "Tunnel disconnected, stopping service")
-                    stopForeground(true)
-                    stopSelf()
+                    if (starts.end(host, startId)) {
+                        Log.d(serviceTag, "Tunnel disconnected, service stopped")
+                    } else {
+                        Log.d(serviceTag, "Tunnel disconnected, a later start keeps the service")
+                    }
                     break
                 } else if (status != ConnectionStatus.disconnected) {
                     val statusOrTitleChanged =
