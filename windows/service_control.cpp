@@ -12,16 +12,23 @@ namespace {
 
 // The platform thread, which also runs Dart, blocks meanwhile; Windows marks the window hung at 5 s.
 constexpr DWORD kRestartTimeoutMs = 4000;
-// How much of it a service that is still starting may use up.
+// When a service that is still starting is sent the stop anyway.
 constexpr DWORD kStartWaitMs = 2000;
 // A stop with less left is not sent: it would take the tunnel down and still fail the connect.
 constexpr DWORD kMinStopMs = 1500;
 constexpr DWORD kRestartPollMs = 100;
-static_assert(kStartWaitMs + kRestartPollMs + kMinStopMs < kRestartTimeoutMs);
+// A refused stop is not repeated past this. One more poll of slack, as Sleep() overshoots.
+constexpr DWORD kStopRetryMs = kRestartTimeoutMs - kMinStopMs - 2 * kRestartPollMs;
+static_assert(kStartWaitMs < kStopRetryMs);
 
 // Reason first: analytics keep only the start of the message.
 std::string NotRestarted(const std::string &reason) {
   return reason + ", so the tunnel service could not be restarted with the new config";
+}
+
+// The service does not take a stop in its current state, as opposed to one that failed or went unanswered.
+bool StopRefused(DWORD error_code) {
+  return error_code == ERROR_INVALID_SERVICE_CONTROL || error_code == ERROR_SERVICE_CANNOT_ACCEPT_CTRL;
 }
 
 }  // namespace
@@ -134,15 +141,25 @@ bool ServiceControl::TryStart() {
 
 // Stops the instance still up, within kRestartTimeoutMs of restart_began.
 void ServiceControl::StopForRestart(DWORD restart_began) {
-  try {
-    // A service still starting may refuse a stop, so let it finish first. A stuck one is sent the stop anyway.
-    while (Status() == ConnectionStatus::connecting && GetTickCount() - restart_began < kStartWaitMs) {
-      Sleep(kRestartPollMs);
+  for (;;) {
+    bool starting = false;
+    try {
+      // A service still starting may refuse a stop, so let it finish first. A stuck one is sent the stop anyway.
+      starting = Status() == ConnectionStatus::connecting;
+      while (starting && GetTickCount() - restart_began < kStartWaitMs) {
+        Sleep(kRestartPollMs);
+        starting = Status() == ConnectionStatus::connecting;
+      }
+      const DWORD elapsed = GetTickCount() - restart_began;
+      Stop(elapsed < kRestartTimeoutMs ? kRestartTimeoutMs - elapsed : 0, kRestartPollMs, kMinStopMs);
+      return;
+    } catch (const ServiceControlException &e) {
+      // It may accept the stop once it gets further.
+      if (!starting || !StopRefused(e.error_code()) || GetTickCount() - restart_began >= kStopRetryMs) {
+        throw ServiceControlException(NotRestarted(e.reason()), e.error_code());
+      }
     }
-    const DWORD elapsed = GetTickCount() - restart_began;
-    Stop(elapsed < kRestartTimeoutMs ? kRestartTimeoutMs - elapsed : 0, kRestartPollMs, kMinStopMs);
-  } catch (const ServiceControlException &e) {
-    throw ServiceControlException(NotRestarted(e.reason()), e.error_code());
+    Sleep(kRestartPollMs);
   }
 }
 
@@ -220,9 +237,9 @@ void ServiceControl::Stop(DWORD timeout_ms, DWORD poll_ms, DWORD min_stop_ms) {
     if (state != SERVICE_STOPPED && state != SERVICE_STOP_PENDING) {
       CloseServiceHandle(service);
       CloseServiceHandle(service_manager);
-      const bool starting = state == SERVICE_START_PENDING;
+      const bool refused_starting = state == SERVICE_START_PENDING && StopRefused(error_code);
       throw ServiceControlException(
-          starting ? "Service still starting and refused the stop" : "Stop service command failed", error_code);
+          refused_starting ? "Service still starting and refused the stop" : "Stop service command failed", error_code);
     }
   }
 
