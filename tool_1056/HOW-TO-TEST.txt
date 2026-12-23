@@ -1,0 +1,29 @@
+Windows error 1056 test for wireguard_dart#80
+=============================================
+
+Two builds of the same small app:
+  1-old-0.9.18   the released plugin       expected result: ERROR 1056
+  2-fixed        the plugin from PR #80    expected result: PASS
+
+No server is needed. The app starts a WireGuard tunnel to nowhere that routes
+one private address (10.99.99.1), so your normal traffic does not use it.
+
+1. Extract the whole zip to a folder. Do not run the apps from inside the zip.
+2. Disconnect Mysterium VPN and quit it.
+3. Open 1-old-0.9.18 and run "1056-test-old.exe". Accept the administrator
+   prompt. The app is not signed: if Windows shows "Windows protected your PC",
+   click "More info", then "Run anyway".
+4. Click "Run the test" and wait for the RESULT line, up to about 2 minutes.
+5. Click "Copy log" and paste the text somewhere.
+6. Click "Clean up and close". This removes the test's Windows service.
+7. Do steps 3 to 6 again with 2-fixed and "1056-test-fixed.exe".
+
+Run one app at a time: both use the same service name.
+
+What the test does:
+  Step 1  connects once
+  Step 2  connects again without disconnecting (this is the 1056 case), and
+          checks that the tunnel really has the new config
+  Step 3  connects twice in a row, the second time while the tunnel starts
+
+The Connect and Disconnect buttons do the same by hand.

@@ -1,589 +1,286 @@
+// Temporary, for testing wireguard_dart#80 by hand (not for merge): connects twice without
+// disconnecting, which is Windows error 1056 before that PR and a restart of the tunnel after it.
 import 'dart:async';
-import 'dart:developer' as developer;
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:wireguard_dart/wireguard_dart.dart';
-import 'package:wireguard_dart_example/snackbar.dart';
 
-const tunBundleId = "network.mysterium.wireguardDartExample.tun";
-const winSvcName = "Wireguard_Dart_Example";
+const variant = String.fromEnvironment('VARIANT', defaultValue: 'local');
+const expectation = String.fromEnvironment('EXPECTATION', defaultValue: 'PASS');
+const serviceName = 'Wireguard_Dart_Example';
 
-void main() {
-  runApp(const MyApp());
+/// With `--auto <log file>` the test runs by itself, and the app exits with the result's code.
+void main(List<String> args) {
+  final auto = args.indexOf('--auto');
+  runApp(TestApp(autoLog: auto >= 0 && args.length > auto + 1 ? args[auto + 1] : null));
 }
 
-void nativeInitBackground(List<Object> args) async {
-  final rootIsolateToken = args[0] as RootIsolateToken;
-  BackgroundIsolateBinaryMessenger.ensureInitialized(rootIsolateToken);
+enum Outcome {
+  pass('PASS', 0),
+  alreadyRunning('ERROR 1056', 2),
+  failed('FAILED', 1);
 
-  try {
-    await WireguardDart().nativeInit();
-    debugPrint('Native init done');
-  } catch (e) {
-    debugPrint('Native init error');
-    developer.log(
-      'Native init',
-      error: e.toString(),
-    );
-  }
+  const Outcome(this.label, this.exitCode);
+
+  final String label;
+  final int exitCode;
 }
 
-class MyApp extends StatefulWidget {
-  const MyApp({super.key});
+class TestApp extends StatefulWidget {
+  const TestApp({super.key, this.autoLog});
+
+  final String? autoLog;
 
   @override
-  State<MyApp> createState() => _MyAppState();
+  State<TestApp> createState() => _TestAppState();
 }
 
-class _MyAppState extends State<MyApp> {
-  String _platformVersion = 'Unknown';
-  final _wireguardDartPlugin = WireguardDart();
+class _TestAppState extends State<TestApp> {
+  final _wireguard = WireguardDart();
+  final _clock = Stopwatch()..start();
+  final _log = <String>[];
+  final _scroll = ScrollController();
+  StreamSubscription<ConnectionStatus>? _statuses;
   ConnectionStatus _status = ConnectionStatus.unknown;
-  late Stream<ConnectionStatus> _statusStream;
-  bool? _checkTunnelConfiguration;
-  bool? _isTunnelSetup;
-  KeyPair? _keyPair;
-  TunnelStatistics? _lastTunnelStatistics;
-  Stream<TunnelStatistics>? _tunnelStatisticsStream;
-  num uploadSpeedKBs = 0;
-  num downloadSpeedKBs = 0;
+  Outcome? _outcome;
+  bool _busy = false;
+  bool _ready = false;
+  int _host = 1;
 
   @override
   void initState() {
     super.initState();
-    _statusStream = _wireguardDartPlugin.statusStream();
-    initPlatformState();
-  }
-
-  // Platform messages are asynchronous, so we initialize in an async method.
-  Future<void> initPlatformState() async {
-    String platformVersion;
-    // Platform messages may fail, so we use a try/catch PlatformException.
-    // We also handle the message potentially returning null.
-    try {
-      platformVersion = '';
-    } on PlatformException {
-      platformVersion = 'Failed to get platform version.';
-    }
-
-    // If the widget was removed from the tree while the asynchronous platform
-    // message was in flight, we want to discard the reply rather than calling
-    // setState to update our non-existent appearance.
-    if (!mounted) return;
-
-    setState(() {
-      _platformVersion = platformVersion;
-      debugPrint(_platformVersion);
-    });
-  }
-
-  Future<void> checkNotificationPermission() async {
-    try {
-      var permission = await _wireguardDartPlugin.checkNotificationPermission();
-      debugPrint("Notification permission status: $permission");
-      showSnackbar(
-        "Notification permission status: ${permission.name}",
-        type: MessageType.success,
-      );
-    } catch (e) {
-      developer.log(
-        'Check notification permission',
-        error: e.toString(),
-      );
-      showSnackbar(
-        "Failed to check notification permission: ${e.toString()}",
-        type: MessageType.error,
-      );
-    }
-  }
-
-  Future<void> openAppNotificationSettings() async {
-    try {
-      final permission = await _wireguardDartPlugin.openAppNotificationSettings();
-      debugPrint("Opened app notification settings with permission status: $permission");
-      showSnackbar(
-        "Opened app notification settings with permission status: ${permission.name}",
-        type: MessageType.success,
-      );
-    } catch (e) {
-      developer.log(
-        'Open app notification settings',
-        error: e.toString(),
-      );
-      showSnackbar(
-        "Failed to open app notification settings: ${e.toString()}",
-        type: MessageType.error,
-      );
-    }
-  }
-
-  Future<void> requestNotificationPermission() async {
-    try {
-      var permission = await _wireguardDartPlugin.requestNotificationPermission();
-      debugPrint("Notification permission status: $permission");
-      showSnackbar(
-        "Notification permission status: ${permission.name}",
-        type: MessageType.success,
-      );
-    } catch (e) {
-      developer.log(
-        'Request notification permission',
-        error: e.toString(),
-      );
-      showSnackbar(
-        "Failed to request notification permission: ${e.toString()}",
-        type: MessageType.error,
-      );
-    }
-  }
-
-  void generateKey() async {
-    try {
-      var keyPair = await _wireguardDartPlugin.generateKeyPair();
-      setState(() {
-        _keyPair = keyPair;
-      });
-      debugPrint('Generated key pair: $_keyPair');
-      showSnackbar(
-        "Generated key pair: ${keyPair.publicKey}",
-        type: MessageType.success,
-      );
-    } catch (e) {
-      developer.log(
-        'Generated key',
-        error: e,
-      );
-      showSnackbar(
-        "Failed to generate key pair: ${e.toString()}",
-        type: MessageType.error,
-      );
-    }
-  }
-
-  void nativeInit() async {
-    RootIsolateToken rootIsolateToken = RootIsolateToken.instance!;
-    Isolate.spawn(nativeInitBackground, [rootIsolateToken]);
-  }
-
-  Future<void> checkTunnelConfiguration() async {
-    try {
-      final status = await _wireguardDartPlugin.checkTunnelConfiguration(
-        bundleId: tunBundleId,
-        tunnelName: "WiregardDart",
-      );
-      setState(() {
-        _checkTunnelConfiguration = status;
-      });
-      debugPrint("Tunnel configured status: $_checkTunnelConfiguration");
-      showSnackbar(
-        "Tunnel configured status: $_checkTunnelConfiguration",
-        type: MessageType.success,
-      );
-    } catch (e) {
-      developer.log(
-        'Is tunnel configured',
-        error: e,
-      );
-      showSnackbar(
-        "Failed to check tunnel configuration: ${e.toString()}",
-        type: MessageType.error,
-      );
-    }
-  }
-
-  void setupTunnel() async {
-    try {
-      await _wireguardDartPlugin.setupTunnel(
-          bundleId: tunBundleId, tunnelName: "WiregardDart", win32ServiceName: winSvcName);
-      setState(() {
-        _isTunnelSetup = true;
-      });
-      debugPrint("Setup tunnel success");
-      showSnackbar(
-        "Setup tunnel success",
-        type: MessageType.success,
-      );
-    } catch (e) {
-      setState(() {
-        _isTunnelSetup = false;
-      });
-      developer.log(
-        'Setup tunnel',
-        error: e,
-      );
-      showSnackbar(
-        "Failed to setup tunnel: ${e.toString()}",
-        type: MessageType.error,
-      );
-    }
-  }
-
-  void connect() async {
-    try {
-      // replace with valid config file before running
-      await _wireguardDartPlugin.connect(cfg: """""");
-      debugPrint("Connect success");
-      showSnackbar(
-        "Connect success",
-        type: MessageType.success,
-      );
-      setState(() {
-        _tunnelStatisticsStream = tunnelStatisticsStream(const Duration(seconds: 1));
-      });
-    } catch (e) {
-      developer.log(
-        'Connect',
-        error: e.toString(),
-      );
-      showSnackbar(
-        "Failed to connect: ${e.toString()}",
-        type: MessageType.error,
-      );
-    }
-  }
-
-  void disconnect() async {
-    try {
-      await _wireguardDartPlugin.disconnect();
-      debugPrint("Disconnect success");
-      showSnackbar(
-        "Disconnect success",
-        type: MessageType.success,
-      );
-    } catch (e) {
-      developer.log(
-        'Disconnect',
-        error: e.toString(),
-      );
-      showSnackbar(
-        "Failed to disconnect: ${e.toString()}",
-        type: MessageType.error,
-      );
-    }
-  }
-
-  void removeTunnelConfiguration() async {
-    try {
-      await _wireguardDartPlugin.removeTunnelConfiguration(
-          bundleId: tunBundleId, tunnelName: "WiregardDart");
-      debugPrint("Remove tunnel configuration success");
-      showSnackbar(
-        "Remove tunnel configuration success",
-        type: MessageType.success,
-      );
-    } catch (e) {
-      developer.log(
-        'Remove tunnel configuration',
-        error: e.toString(),
-      );
-      showSnackbar(
-        "Failed to remove tunnel configuration: ${e.toString()}",
-        type: MessageType.error,
-      );
-    }
-  }
-
-  void status() async {
-    try {
-      var status = await _wireguardDartPlugin.status();
-      debugPrint("Connection status: $status");
-      setState(() {
-        _status = status;
-      });
-      showSnackbar(
-        "Connection status: ${status.name}",
-        type: MessageType.success,
-      );
-    } catch (e) {
-      developer.log("Connection status", error: e.toString());
-      showSnackbar(
-        "Failed to get connection status: ${e.toString()}",
-        type: MessageType.error,
-      );
-    }
-  }
-
-  Future<void> getTunnelStatistics() async {
-    try {
-      var stats = await _wireguardDartPlugin.getTunnelStatistics();
-      debugPrint("Tunnel statistics: $stats");
-      showSnackbar(
-        "Tunnel statistics: ${stats?.toJson()}",
-        type: MessageType.success,
-      );
-    } catch (e) {
-      developer.log("Tunnel statistics", error: e.toString());
-      showSnackbar(
-        "Failed to get tunnel statistics: ${e.toString()}",
-        type: MessageType.error,
-      );
-    }
-  }
-
-  Stream<TunnelStatistics> tunnelStatisticsStream(Duration interval) async* {
-    while (true) {
-      await Future.delayed(interval);
-      final prevStats = _lastTunnelStatistics;
-      TunnelStatistics? stats;
-      try {
-        stats = await _wireguardDartPlugin.getTunnelStatistics();
-      } catch (e) {
-        // A failed read is transient — the tunnel may still be coming up, or
-        // the service may be busy. Letting it escape would end the stream for
-        // good rather than skipping one tick.
-        developer.log('Tunnel statistics poll failed', error: e.toString());
-        continue;
-      }
-      // Null means there is nothing to read yet, not that anything is wrong.
-      if (stats == null) {
-        continue;
-      }
-      if (prevStats != null) {
-        uploadSpeedKBs = ((stats.totalUpload - prevStats.totalUpload) / interval.inSeconds) / 1024;
-        downloadSpeedKBs =
-            ((stats.totalDownload - prevStats.totalDownload) / interval.inSeconds) / 1024;
-      }
-      yield _lastTunnelStatistics = stats;
+    _say('wireguard_dart 1056 test, $variant');
+    _say('Windows: ${Platform.operatingSystemVersion}');
+    _say('Expected result: $expectation');
+    final log = widget.autoLog;
+    if (log != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _auto(log));
     }
   }
 
   @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
-      scaffoldMessengerKey: snackbarKey,
-      home: Scaffold(
-        appBar: AppBar(
-          title: const Text('Plugin example app'),
-        ),
-        body: Container(
-          constraints: const BoxConstraints.expand(),
-          padding: const EdgeInsets.all(16),
-          child: SingleChildScrollView(
-            child: Column(
-              children: [
-                Wrap(
-                  spacing: 10,
-                  runSpacing: 10,
-                  children: [
-                    Text('Running on: ${Platform.operatingSystem}'),
-                    Text('Notification Permission:'),
-                    TextButton(
-                      onPressed: checkNotificationPermission,
-                      style: ButtonStyle(
-                          minimumSize: WidgetStateProperty.all<Size>(const Size(100, 50)),
-                          padding:
-                              WidgetStateProperty.all(const EdgeInsets.fromLTRB(20, 15, 20, 15)),
-                          backgroundColor: WidgetStateProperty.all<Color>(Colors.blueAccent),
-                          overlayColor:
-                              WidgetStateProperty.all<Color>(Colors.white.withValues(alpha: 0.1))),
-                      child: const Text(
-                        'Check Notification Permission',
-                        style: TextStyle(color: Colors.white),
-                      ),
-                    ),
-                    TextButton(
-                      onPressed: requestNotificationPermission,
-                      style: ButtonStyle(
-                          minimumSize: WidgetStateProperty.all<Size>(const Size(100, 50)),
-                          padding:
-                              WidgetStateProperty.all(const EdgeInsets.fromLTRB(20, 15, 20, 15)),
-                          backgroundColor: WidgetStateProperty.all<Color>(Colors.blueAccent),
-                          overlayColor:
-                              WidgetStateProperty.all<Color>(Colors.white.withValues(alpha: 0.1))),
-                      child: const Text(
-                        'Request Notification Permission',
-                        style: TextStyle(color: Colors.white),
-                      ),
-                    ),
-                    TextButton(
-                      onPressed: openAppNotificationSettings,
-                      style: ButtonStyle(
-                          minimumSize: WidgetStateProperty.all<Size>(const Size(100, 50)),
-                          padding:
-                              WidgetStateProperty.all(const EdgeInsets.fromLTRB(20, 15, 20, 15)),
-                          backgroundColor: WidgetStateProperty.all<Color>(Colors.blueAccent),
-                          overlayColor:
-                              WidgetStateProperty.all<Color>(Colors.white.withValues(alpha: 0.1))),
-                      child: const Text(
-                        'Open App Notification Settings',
-                        style: TextStyle(color: Colors.white),
-                      ),
-                    ),
-                    Divider(),
-                    TextButton(
-                      onPressed: generateKey,
-                      style: ButtonStyle(
-                          minimumSize: WidgetStateProperty.all<Size>(const Size(100, 50)),
-                          padding:
-                              WidgetStateProperty.all(const EdgeInsets.fromLTRB(20, 15, 20, 15)),
-                          backgroundColor: WidgetStateProperty.all<Color>(Colors.blueAccent),
-                          overlayColor:
-                              WidgetStateProperty.all<Color>(Colors.white.withValues(alpha: 0.1))),
-                      child: const Text(
-                        'Generate Key',
-                        style: TextStyle(color: Colors.white),
-                      ),
-                    ),
-                    if (Platform.isWindows)
-                      TextButton(
-                        onPressed: nativeInit,
-                        style: ButtonStyle(
-                            minimumSize: WidgetStateProperty.all<Size>(const Size(100, 50)),
-                            padding:
-                                WidgetStateProperty.all(const EdgeInsets.fromLTRB(20, 15, 20, 15)),
-                            backgroundColor: WidgetStateProperty.all<Color>(Colors.blueAccent),
-                            overlayColor: WidgetStateProperty.all<Color>(
-                                Colors.white.withValues(alpha: 0.1))),
-                        child: const Text(
-                          'Native initialization',
-                          style: TextStyle(color: Colors.white),
-                        ),
-                      ),
-                    TextButton(
-                      onPressed: checkTunnelConfiguration,
-                      style: ButtonStyle(
-                          minimumSize: WidgetStateProperty.all<Size>(const Size(100, 50)),
-                          padding:
-                              WidgetStateProperty.all(const EdgeInsets.fromLTRB(20, 15, 20, 15)),
-                          backgroundColor: WidgetStateProperty.all<Color>(Colors.blueAccent),
-                          overlayColor:
-                              WidgetStateProperty.all<Color>(Colors.white.withValues(alpha: 0.1))),
-                      child: const Text(
-                        'Is Tunnel Configured',
-                        style: TextStyle(color: Colors.white),
-                      ),
-                    ),
-                    TextButton(
-                      onPressed: setupTunnel,
-                      style: ButtonStyle(
-                          minimumSize: WidgetStateProperty.all<Size>(const Size(100, 50)),
-                          padding:
-                              WidgetStateProperty.all(const EdgeInsets.fromLTRB(20, 15, 20, 15)),
-                          backgroundColor: WidgetStateProperty.all<Color>(Colors.blueAccent),
-                          overlayColor:
-                              WidgetStateProperty.all<Color>(Colors.white.withValues(alpha: 0.1))),
-                      child: const Text(
-                        'Setup Tunnel',
-                        style: TextStyle(color: Colors.white),
-                      ),
-                    ),
-                    TextButton(
-                      onPressed: connect,
-                      style: ButtonStyle(
-                          minimumSize: WidgetStateProperty.all<Size>(const Size(100, 50)),
-                          padding:
-                              WidgetStateProperty.all(const EdgeInsets.fromLTRB(20, 15, 20, 15)),
-                          backgroundColor: WidgetStateProperty.all<Color>(Colors.blueAccent),
-                          overlayColor:
-                              WidgetStateProperty.all<Color>(Colors.white.withValues(alpha: 0.1))),
-                      child: const Text(
-                        'Connect',
-                        style: TextStyle(color: Colors.white),
-                      ),
-                    ),
-                    TextButton(
-                      onPressed: disconnect,
-                      style: ButtonStyle(
-                          minimumSize: WidgetStateProperty.all<Size>(const Size(100, 50)),
-                          padding:
-                              WidgetStateProperty.all(const EdgeInsets.fromLTRB(20, 15, 20, 15)),
-                          backgroundColor: WidgetStateProperty.all<Color>(Colors.blueAccent),
-                          overlayColor:
-                              WidgetStateProperty.all<Color>(Colors.white.withValues(alpha: 0.1))),
-                      child: const Text(
-                        'Disconnect',
-                        style: TextStyle(color: Colors.white),
-                      ),
-                    ),
-                    if (Platform.isIOS || Platform.isMacOS)
-                      TextButton(
-                        onPressed: removeTunnelConfiguration,
-                        style: ButtonStyle(
-                            minimumSize: WidgetStateProperty.all<Size>(const Size(100, 50)),
-                            padding:
-                                WidgetStateProperty.all(const EdgeInsets.fromLTRB(20, 15, 20, 15)),
-                            backgroundColor: WidgetStateProperty.all<Color>(Colors.blueAccent),
-                            overlayColor: WidgetStateProperty.all<Color>(
-                                Colors.white.withValues(alpha: 0.1))),
-                        child: const Text(
-                          'Remove tunnel configuration',
-                          style: TextStyle(color: Colors.white),
-                        ),
-                      ),
-                    TextButton(
-                      onPressed: status,
-                      style: ButtonStyle(
-                          minimumSize: WidgetStateProperty.all<Size>(const Size(100, 50)),
-                          padding:
-                              WidgetStateProperty.all(const EdgeInsets.fromLTRB(20, 15, 20, 15)),
-                          backgroundColor: WidgetStateProperty.all<Color>(Colors.blueAccent),
-                          overlayColor:
-                              WidgetStateProperty.all<Color>(Colors.white.withValues(alpha: 0.1))),
-                      child: const Text(
-                        'Query status',
-                        style: TextStyle(color: Colors.white),
-                      ),
-                    ),
-                    TextButton(
-                      onPressed: getTunnelStatistics,
-                      style: ButtonStyle(
-                          minimumSize: WidgetStateProperty.all<Size>(const Size(100, 50)),
-                          padding:
-                              WidgetStateProperty.all(const EdgeInsets.fromLTRB(20, 15, 20, 15)),
-                          backgroundColor: WidgetStateProperty.all<Color>(Colors.blueAccent),
-                          overlayColor:
-                              WidgetStateProperty.all<Color>(Colors.white.withValues(alpha: 0.1))),
-                      child: const Text(
-                        'Get tunnel statistics',
-                        style: TextStyle(color: Colors.white),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 20),
-                Text("Query tunnel status: ${_status.name}"),
-                StreamBuilder<ConnectionStatus>(
-                    initialData: ConnectionStatus.unknown,
-                    stream: _statusStream,
-                    builder: (BuildContext context, AsyncSnapshot<ConnectionStatus> snapshot) {
-                      // Check if the snapshot has data and is a map containing the 'status' key
-                      if (snapshot.hasData) {
-                        return Text("Tunnel stream status: ${snapshot.data!.name}");
-                      }
-                      return const CircularProgressIndicator();
-                    }),
-                Text('Tunnel configured: $_checkTunnelConfiguration'),
-                Text('Tunnel setup: $_isTunnelSetup'),
-                Text(
-                    'Key pair:\n Public key:${_keyPair?.publicKey}\n Private key:${_keyPair?.privateKey}'),
-                StreamBuilder<TunnelStatistics>(
-                    initialData: const TunnelStatistics(
-                        latestHandshake: 0, totalDownload: 0, totalUpload: 0),
-                    stream: _tunnelStatisticsStream,
-                    builder: (BuildContext context, AsyncSnapshot<TunnelStatistics> snapshot) {
-                      // Check if the snapshot has data and is a map containing the 'status' key
-                      if (snapshot.hasData) {
-                        final handshakeTime = DateTime.fromMillisecondsSinceEpoch(
-                                snapshot.data!.latestHandshake.toInt())
-                            .toLocal();
-                        return Text(
-                          """Tunnel statistics:
-                        Latest handshake: $handshakeTime
-                        Total download: ${snapshot.data?.totalDownload}
-                        Total Upload: ${snapshot.data?.totalUpload}
-                        Upload speed: ${uploadSpeedKBs.toStringAsFixed(2)} KB/s
-                        Download speed: ${downloadSpeedKBs.toStringAsFixed(2)} KB/s
+  void dispose() {
+    _statuses?.cancel();
+    _scroll.dispose();
+    super.dispose();
+  }
 
-                            """,
-                        );
-                      }
-                      return const CircularProgressIndicator();
+  void _say(String line) {
+    final seconds = (_clock.elapsedMilliseconds / 1000).toStringAsFixed(2).padLeft(7);
+    if (!mounted) return;
+    setState(() => _log.add('$seconds  $line'));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scroll.hasClients) _scroll.jumpTo(_scroll.position.maxScrollExtent);
+    });
+  }
+
+  Future<void> _setUp() async {
+    if (_ready) return;
+    _statuses = _wireguard.statusStream().listen((status) {
+      _say('  status: ${status.name}');
+      if (mounted) setState(() => _status = status);
+    });
+    await _wireguard.setupTunnel(
+      bundleId: serviceName,
+      tunnelName: serviceName,
+      win32ServiceName: serviceName,
+    );
+    _ready = true;
+  }
+
+  /// A tunnel to nowhere: it routes one private address, so the PC's own traffic is not touched.
+  /// Every connect has another address, which shows whether the new config took effect.
+  Future<(String, String)> _nextConfig() async {
+    final own = await _wireguard.generateKeyPair();
+    final peer = await _wireguard.generateKeyPair();
+    final address = '10.99.99.${++_host}';
+    return (
+      address,
+      '[Interface]\nPrivateKey = ${own.privateKey}\nAddress = $address/32\n\n'
+          '[Peer]\nPublicKey = ${peer.publicKey}\nAllowedIPs = 10.99.99.1/32\n'
+          'Endpoint = 192.0.2.1:51820\n',
+    );
+  }
+
+  /// Returns the tunnel address asked for, and the error if the connect failed.
+  Future<(String, Object?)> _connect() async {
+    await _setUp();
+    final (address, cfg) = await _nextConfig();
+    _say('Connect with address $address');
+    final took = Stopwatch()..start();
+    try {
+      await _wireguard.connect(cfg: cfg);
+      _say('  connect() returned OK after ${took.elapsedMilliseconds} ms');
+      return (address, null);
+    } catch (e) {
+      _say('  connect() FAILED after ${took.elapsedMilliseconds} ms: $e');
+      return (address, e);
+    }
+  }
+
+  Future<void> _disconnect() async {
+    await _setUp();
+    _say('Disconnect');
+    final took = Stopwatch()..start();
+    try {
+      await _wireguard.disconnect();
+      _say('  disconnect() returned OK after ${took.elapsedMilliseconds} ms');
+    } catch (e) {
+      _say('  disconnect() FAILED after ${took.elapsedMilliseconds} ms: $e');
+    }
+  }
+
+  /// Whether the tunnel is up with [address]; the old one keeps its own if the config was ignored.
+  Future<bool> _upWith(String address) async {
+    final waited = Stopwatch()..start();
+    var status = ConnectionStatus.unknown;
+    var found = <String>{};
+    while (waited.elapsed < const Duration(seconds: 25)) {
+      status = await _wireguard.status();
+      final ipconfig = await Process.run('ipconfig', const []);
+      found = RegExp(r'10\.99\.99\.\d+')
+          .allMatches('${ipconfig.stdout}')
+          .map((match) => match[0]!)
+          .toSet();
+      if (status == ConnectionStatus.connected && found.length == 1 && found.first == address) {
+        _say('  tunnel is up with $address');
+        return true;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+    }
+    _say('  tunnel is NOT up with $address: status ${status.name}, addresses $found');
+    return false;
+  }
+
+  Outcome _judge(Object? error, bool up) {
+    if (error == null) return up ? Outcome.pass : Outcome.failed;
+    return '$error'.contains('1056') ? Outcome.alreadyRunning : Outcome.failed;
+  }
+
+  Future<Outcome> _runTest() async {
+    _say('--- Step 1: a first connect');
+    var (address, error) = await _connect();
+    if (error != null || !await _upWith(address)) {
+      _say('The first connect did not work, so the test says nothing about 1056.');
+      return Outcome.failed;
+    }
+
+    _say('--- Step 2: connect again without disconnecting');
+    (address, error) = await _connect();
+    final again = _judge(error, error == null && await _upWith(address));
+    _say('Step 2: ${again.label}');
+
+    _say('--- Step 3: two connects in a row, the second while the tunnel is still starting');
+    await _disconnect();
+    (_, error) = await _connect();
+    if (error == null) (address, error) = await _connect();
+    final starting = _judge(error, error == null && await _upWith(address));
+    _say('Step 3: ${starting.label}');
+
+    return again != Outcome.pass ? again : starting;
+  }
+
+  Future<Outcome> _test() async {
+    Outcome outcome;
+    try {
+      outcome = await _runTest();
+    } catch (e, stackTrace) {
+      _say('The test itself failed: $e\n$stackTrace');
+      outcome = Outcome.failed;
+    }
+    await _disconnect();
+    _say('=== RESULT: ${outcome.label} (expected here: $expectation)');
+    if (mounted) setState(() => _outcome = outcome);
+    return outcome;
+  }
+
+  /// The service entry goes once this process, which watches it, is gone.
+  Future<void> _cleanUp() async {
+    await _disconnect();
+    final deleted = await Process.run('sc.exe', const ['delete', serviceName]);
+    _say('sc delete: ${'${deleted.stdout}'.trim()}');
+  }
+
+  Future<void> _auto(String path) async {
+    final outcome = await _test();
+    await _cleanUp();
+    await File(path).writeAsString('${_log.join('\n')}\n', flush: true);
+    exit(outcome.exitCode);
+  }
+
+  VoidCallback? _button(Future<void> Function() action) => _busy
+      ? null
+      : () async {
+          setState(() => _busy = true);
+          try {
+            await action();
+          } catch (e) {
+            _say('FAILED: $e');
+          } finally {
+            if (mounted) setState(() => _busy = false);
+          }
+        };
+
+  @override
+  Widget build(BuildContext context) {
+    final outcome = _outcome;
+    final expected = outcome?.label == expectation;
+    return MaterialApp(
+      title: '1056 test, $variant',
+      debugShowCheckedModeBanner: false,
+      home: Scaffold(
+        appBar: AppBar(title: const Text('1056 test: $variant')),
+        body: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Status: ${_status.name}      Expected result: $expectation'),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  FilledButton(onPressed: _button(_test), child: const Text('Run the test')),
+                  OutlinedButton(onPressed: _button(_connect), child: const Text('Connect')),
+                  OutlinedButton(onPressed: _button(_disconnect), child: const Text('Disconnect')),
+                  OutlinedButton(
+                    onPressed: () => Clipboard.setData(ClipboardData(text: _log.join('\n'))),
+                    child: const Text('Copy log'),
+                  ),
+                  OutlinedButton(
+                    onPressed: _button(() async {
+                      await _cleanUp();
+                      exit(0);
                     }),
-              ],
-            ),
+                    child: const Text('Clean up and close'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              if (outcome != null)
+                Text(
+                  'RESULT: ${outcome.label}${expected ? ' (as expected)' : ' (NOT expected)'}',
+                  style: TextStyle(
+                    fontSize: 22,
+                    fontWeight: FontWeight.bold,
+                    color: expected ? Colors.green.shade800 : Colors.red.shade800,
+                  ),
+                ),
+              const Divider(),
+              Expanded(
+                child: SingleChildScrollView(
+                  controller: _scroll,
+                  child: SelectableText(
+                    _log.join('\n'),
+                    style: const TextStyle(fontFamily: 'Consolas', fontSize: 13),
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       ),

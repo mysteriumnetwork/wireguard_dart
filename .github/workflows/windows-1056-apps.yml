@@ -1,0 +1,132 @@
+# Temporary, for testing #80 by hand (not for merge): builds example/lib/main.dart against the
+# released plugin and against the PR, and runs the same test here on the real service manager.
+# Lives only on this branch; delete it with the branch.
+name: Windows 1056 test apps
+
+on:
+  push:
+    branches: [test/windows-1056-apps]
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    name: ${{ matrix.name }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: old
+            ref: 0.9.18
+            label: old 0.9.18
+            expectation: ERROR 1056
+            exit_code: 2
+            folder: 1-old-0.9.18
+          - name: fixed
+            ref: 17a942570835f67491aa2c88060dca25ee14ae0f
+            label: fixed 17a9425
+            expectation: PASS
+            exit_code: 0
+            folder: 2-fixed
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Use the plugin from ${{ matrix.ref }}
+        run: |
+          git rm -rq --cached windows lib
+          Remove-Item -Recurse -Force windows, lib
+          git checkout ${{ matrix.ref }} -- windows lib
+          git diff --exit-code ${{ matrix.ref }} -- windows lib
+          if ($LASTEXITCODE -ne 0) { throw "the plugin is not the one from ${{ matrix.ref }}" }
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version-file: .fvmrc
+          cache: true
+
+      - run: flutter pub get
+        working-directory: example
+
+      # The build the PR asks for before merge: /W4 /WX in debug as well.
+      - name: Compile in debug
+        if: matrix.name == 'fixed'
+        working-directory: example
+        run: flutter build windows --debug
+
+      - name: Build
+        working-directory: example
+        run: >
+          flutter build windows --release
+          "--dart-define=VARIANT=${{ matrix.label }}"
+          "--dart-define=EXPECTATION=${{ matrix.expectation }}"
+
+      - name: Pack
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = "out/${{ matrix.folder }}"
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item -Recurse example/build/windows/x64/runner/Release $out
+          Rename-Item "$out/wireguard_dart_example.exe" "1056-test-${{ matrix.name }}.exe"
+          # The PC may not have the C++ runtime the app needs.
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $crt = Get-ChildItem "$vs\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT" -Directory | Sort-Object FullName | Select-Object -Last 1
+          foreach ($dll in 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') { Copy-Item "$crt\$dll" $out }
+          $exe = [IO.File]::ReadAllText((Resolve-Path "$out/1056-test-${{ matrix.name }}.exe"), [Text.Encoding]::Latin1)
+          if ($exe -notmatch 'requireAdministrator') { throw 'the app would not ask for administrator rights' }
+          foreach ($file in 'wireguard_svc.exe', 'tunnel.dll', 'wireguard.dll') { if (-not (Test-Path "$out/$file")) { throw "$file is missing" } }
+          Get-ChildItem $out | Format-Table Name, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: part-${{ matrix.name }}
+          path: out
+          if-no-files-found: error
+
+      - name: Run the test here, expecting ${{ matrix.expectation }}
+        timeout-minutes: 6
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'log.txt'
+          $exe = Resolve-Path "out/${{ matrix.folder }}/1056-test-${{ matrix.name }}.exe"
+          $app = Start-Process $exe -ArgumentList '--auto', $log -PassThru
+          $null = $app.Handle
+          $done = $app.WaitForExit(240000)
+          if (Test-Path $log) { Get-Content $log }
+          if (-not $done) {
+            sc.exe queryex Wireguard_Dart_Example
+            $app.Kill()
+            throw 'the app did not finish'
+          }
+          "exit code $($app.ExitCode), expected ${{ matrix.exit_code }}"
+          if ($app.ExitCode -ne ${{ matrix.exit_code }}) { exit 1 }
+          exit 0
+
+  bundle:
+    name: One download with both apps
+    needs: app
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: part-*
+          path: bundle
+          merge-multiple: true
+      - run: |
+          cp tool_1056/HOW-TO-TEST.txt bundle/
+          test -f bundle/1-old-0.9.18/1056-test-old.exe
+          test -f bundle/2-fixed/1056-test-fixed.exe
+          find bundle -maxdepth 2 | sort
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wireguard-1056-test
+          path: bundle
+          retention-days: 30
