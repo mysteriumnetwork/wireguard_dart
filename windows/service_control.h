@@ -40,7 +40,8 @@ class ServiceControl {
   void Create(CreateArgs args);
   // Restarts an instance that is still up, since it keeps the config it started with.
   void Start();
-  void Stop(DWORD timeout_ms = kStopTimeoutMs, DWORD poll_ms = kStopPollMs);
+  // Sends no stop when less than min_stop_ms of timeout_ms is left for it.
+  void Stop(DWORD timeout_ms = kStopTimeoutMs, DWORD poll_ms = kStopPollMs, DWORD min_stop_ms = 0);
   void Disable();
   ConnectionStatus Status();
 

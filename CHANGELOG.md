@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- windows: `connect()` restarts a tunnel service that is still running, starting or stopping, instead of failing with Windows error 1056 (`ERROR_SERVICE_ALREADY_RUNNING`), so the new configuration takes effect; the restart gets about 4 seconds
+- windows: `connect()` restarts a tunnel service that is still running, starting or stopping, instead of failing with Windows error 1056 (`ERROR_SERVICE_ALREADY_RUNNING`), so the new configuration takes effect; the stop gets about 4 seconds, and is not sent with less than 1.5 seconds left
+- windows: a service that stops by itself just before it is told to counts as stopped, instead of failing with Windows error 1061 or 1062
 - windows: service control errors carry their message instead of `unknown`, and the failed call's Windows error code once
 - windows: a stop that times out reports `Service still stopping when the wait timed out` with Windows error 1460 (`ERROR_TIMEOUT`) instead of `Disconnect timed out`
 

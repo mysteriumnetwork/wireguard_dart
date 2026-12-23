@@ -12,7 +12,12 @@ namespace {
 
 // The platform thread, which also runs Dart, blocks meanwhile; Windows marks the window hung at 5 s.
 constexpr DWORD kRestartTimeoutMs = 4000;
+// How much of it a service that is still starting may use up.
+constexpr DWORD kStartWaitMs = 2000;
+// A stop with less left is not sent: it would take the tunnel down and still fail the connect.
+constexpr DWORD kMinStopMs = 1500;
 constexpr DWORD kRestartPollMs = 100;
+static_assert(kStartWaitMs + kRestartPollMs + kMinStopMs < kRestartTimeoutMs);
 
 // Reason first: analytics keep only the start of the message.
 std::string NotRestarted(const std::string &reason) {
@@ -130,21 +135,19 @@ bool ServiceControl::TryStart() {
 // Stops the instance still up, within kRestartTimeoutMs of restart_began.
 void ServiceControl::StopForRestart(DWORD restart_began) {
   try {
-    // A service still starting may not take a stop yet, so let it finish first.
-    while (Status() == ConnectionStatus::connecting) {
-      if (GetTickCount() - restart_began > kRestartTimeoutMs) {
-        throw ServiceControlException("Service still starting when the wait timed out", ERROR_TIMEOUT);
-      }
+    // A service still starting may refuse a stop, so let it finish first. A stuck one is sent the stop anyway.
+    while (Status() == ConnectionStatus::connecting && GetTickCount() - restart_began < kStartWaitMs) {
       Sleep(kRestartPollMs);
     }
     const DWORD elapsed = GetTickCount() - restart_began;
-    Stop(elapsed < kRestartTimeoutMs ? kRestartTimeoutMs - elapsed : 0, kRestartPollMs);
+    Stop(elapsed < kRestartTimeoutMs ? kRestartTimeoutMs - elapsed : 0, kRestartPollMs, kMinStopMs);
   } catch (const ServiceControlException &e) {
     throw ServiceControlException(NotRestarted(e.reason()), e.error_code());
   }
 }
 
-void ServiceControl::Stop(DWORD timeout_ms, DWORD poll_ms) {
+void ServiceControl::Stop(DWORD timeout_ms, DWORD poll_ms, DWORD min_stop_ms) {
+  const DWORD start_time = GetTickCount();
   SC_HANDLE service_manager = OpenSCManager(NULL, NULL, SC_MANAGER_ALL_ACCESS);
   if (service_manager == NULL) {
     throw ServiceControlException("Failed to open service manager", GetLastError());
@@ -171,7 +174,6 @@ void ServiceControl::Stop(DWORD timeout_ms, DWORD poll_ms) {
     return;
   }
 
-  DWORD start_time = GetTickCount();
   while (service_status.dwCurrentState == SERVICE_STOP_PENDING) {
     // Sometimes dwWaitHint gives unreasonably large values (e.g. 120s), thus just checking every poll_ms.
     // Original logic:
@@ -202,11 +204,26 @@ void ServiceControl::Stop(DWORD timeout_ms, DWORD poll_ms) {
       throw ServiceControlException("Service still stopping when the wait timed out", ERROR_TIMEOUT);
     }
   }
-  if (!ControlService(service, SERVICE_CONTROL_STOP, (LPSERVICE_STATUS)&service_status)) {
-    const DWORD error_code = GetLastError();
+
+  if (GetTickCount() - start_time + min_stop_ms > timeout_ms) {
     CloseServiceHandle(service);
     CloseServiceHandle(service_manager);
-    throw ServiceControlException("Stop service command failed", error_code);
+    throw ServiceControlException("Too little time left to stop the service", ERROR_TIMEOUT);
+  }
+  if (!ControlService(service, SERVICE_CONTROL_STOP, (LPSERVICE_STATUS)&service_status)) {
+    const DWORD error_code = GetLastError();
+    if (error_code == ERROR_SERVICE_NOT_ACTIVE) {
+      service_status.dwCurrentState = SERVICE_STOPPED;
+    }
+    // A refusal fills in the current state: the service may be stopping by itself since the query above.
+    const DWORD state = service_status.dwCurrentState;
+    if (state != SERVICE_STOPPED && state != SERVICE_STOP_PENDING) {
+      CloseServiceHandle(service);
+      CloseServiceHandle(service_manager);
+      const bool starting = state == SERVICE_START_PENDING;
+      throw ServiceControlException(
+          starting ? "Service still starting and refused the stop" : "Stop service command failed", error_code);
+    }
   }
 
   while (service_status.dwCurrentState != SERVICE_STOPPED) {

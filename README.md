@@ -155,11 +155,23 @@ disables the `RemoteAccess` service, which conflicts with WireGuard routing.
 
 A running service keeps the configuration it was started with, so `connect()` first stops a tunnel
 service that is still running, starting or stopping, then starts it with the new configuration.
-`connect()` blocks the platform thread meanwhile, so the restart, including any wait for a tunnel
-that is still starting, gets about 4 seconds. Past that, `connect()` fails with a
-`SERVICE_EXCEPTION` whose message starts with the reason, for example `Service still stopping when
-the wait timed out, so the tunnel service could not be restarted with the new config`. A stop that
-was already sent keeps going, so a later `connect()` usually succeeds.
+`connect()` blocks the platform thread meanwhile, so this stop gets about 4 seconds, of which a
+service that is still starting can use up 2. If that is not enough, `connect()` fails with a
+`SERVICE_EXCEPTION` that names the reason:
+
+- `Service still stopping when the wait timed out`: the stop was sent and keeps going, so a later
+  `connect()` usually succeeds.
+- `Too little time left to stop the service`: less than 1.5 seconds were left, so no stop was sent
+  and the service was left as it was.
+- `Service still starting and refused the stop`: Windows passes a stop to a starting service only if
+  the service accepts one, and WireGuard's does not until it has set up the adapter. A later
+  `connect()` works once the service gets that far or exits; the plugin cannot force it.
+
+The limit covers only that stop. Writing the config, configuring the service and `StartService`,
+which waits for the service process to register with Windows, come on top. Windows can also hold a
+single `StartService` or `ControlService` call for up to 30 seconds while another service is busy. So
+on a slow machine `connect()` can still block for longer than the 5 seconds after which Windows marks
+the window Not Responding.
 
 ## Tunnel statistics
 
