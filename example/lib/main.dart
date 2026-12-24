@@ -212,12 +212,15 @@ class _TestAppState extends State<TestApp> {
       ('0.5 s after a connect', 500),
       ('1 s after a connect', 1000),
       ('2 s after a connect', 2000),
+      ('right after a restart', -1),
     ]) {
       _say('--- Timing: three connects, each $name');
-      for (var i = 0; i < 3; i++) {
+      for (var i = 0; i < (pauseMs < 0 ? 9 : 3); i++) {
+        // Connect and let it come up, restart it, then restart that one while it starts.
+        if (pauseMs < 0 && i % 3 == 1) await Future<void>.delayed(const Duration(seconds: 3));
         final (address, error) = await _connect();
-        if (i == 2 && error == null) await _upWith(address);
-        await Future<void>.delayed(Duration(milliseconds: pauseMs));
+        if (i % 3 == 2 && error == null) await _upWith(address);
+        if (pauseMs > 0) await Future<void>.delayed(Duration(milliseconds: pauseMs));
       }
       await _disconnect();
     }

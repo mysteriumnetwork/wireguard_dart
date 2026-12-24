@@ -26,8 +26,8 @@ jobs:
             exit_code: 2
             folder: 1-old-0.9.18
           - name: fixed
-            ref: 137e7d1340ea4973f9b74e6c86ddbb138da63a2a
-            label: fixed 137e7d1
+            ref: b5299d7396f8fb4e8c0e0e2bdafc7725b6b6095f
+            label: fixed b5299d7
             expectation: PASS
             exit_code: 0
             folder: 2-fixed
