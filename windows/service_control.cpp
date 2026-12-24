@@ -15,7 +15,7 @@ constexpr DWORD kRestartTimeoutMs = 4000;
 // When a service that is still starting is sent the stop anyway.
 constexpr DWORD kStartWaitMs = 2000;
 // A stop with less left is not sent: it would take the tunnel down and still fail the connect.
-constexpr DWORD kMinStopMs = 1500;
+constexpr DWORD kMinStopMs = 500;
 constexpr DWORD kRestartPollMs = 100;
 // A refused stop is not repeated past this. One more poll of slack, as Sleep() overshoots.
 constexpr DWORD kStopRetryMs = kRestartTimeoutMs - kMinStopMs - 2 * kRestartPollMs;
