@@ -30,6 +30,13 @@ std::string GetLastErrorAsString(DWORD error_code);
 
 namespace wireguard_dart {
 
+namespace {
+std::string ServiceErrorMessage(const std::string &action, const ServiceControlException &e) {
+  return action + e.reason() + " Windows Error Code: " + std::to_string(e.error_code()) +
+         ". Description: " + GetLastErrorAsString(e.error_code());
+}
+}  // namespace
+
 // static
 void WireguardDartPlugin::RegisterWithRegistrar(flutter::PluginRegistrarWindows *registrar) {
   auto channel = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
@@ -90,13 +97,13 @@ void WireguardDartPlugin::HandleMethodCall(const flutter::MethodCall<flutter::En
     try {
       remoteAccessService.Stop();
     } catch (std::exception &e) {
-      result->Error(std::string("Could not stop packet forwarding: ").append(e.what()));
+      result->Error("SERVICE_EXCEPTION", std::string("Could not stop packet forwarding: ").append(e.what()));
       return;
     }
     try {
       remoteAccessService.Disable();
     } catch (std::exception &e) {
-      result->Error(std::string("Could not disable packet forwarding: ").append(e.what()));
+      result->Error("SERVICE_EXCEPTION", std::string("Could not disable packet forwarding: ").append(e.what()));
       return;
     }
     result->Success();
@@ -169,12 +176,15 @@ void WireguardDartPlugin::HandleMethodCall(const flutter::MethodCall<flutter::En
       csa.dependencies = L"Nsi\0TcpIp\0";
       tunnel_service->Create(csa);
     } catch (std::exception &e) {
-      result->Error(std::string(e.what()));
+      result->Error("SERVICE_EXCEPTION", e.what());
       return;
     }
     this->connection_status_observer_.get()->StartObserving(L"");
     try {
       tunnel_service->Start();
+    } catch (const ServiceControlException &e) {
+      result->Error("SERVICE_EXCEPTION", ServiceErrorMessage("Exception while starting the tunnel service: ", e));
+      return;
     } catch (const std::runtime_error &e) {
       // Handle runtime errors with a specific error code and detailed message
       std::string error_message = "Runtime error while starting the tunnel service: ";
@@ -182,25 +192,10 @@ void WireguardDartPlugin::HandleMethodCall(const flutter::MethodCall<flutter::En
       result->Error("RUNTIME_ERROR", error_message);  // Error code: RUNTIME_ERROR
       return;
     } catch (const std::exception &e) {
-      // Handle service exceptions with a specific error code and detailed message
-      DWORD error_code = GetLastError();  // Retrieve the last Windows error code
-      std::string error_message = "Exception while starting the tunnel service: ";
-      error_message += e.what();
-      if (error_code != 0) {
-        error_message += " Windows Error Code: " + std::to_string(error_code) + ".";
-        error_message += " Description: " + GetLastErrorAsString(error_code);
-      }
-      result->Error("SERVICE_EXCEPTION", error_message);  // Error code: SERVICE_EXCEPTION
+      result->Error("SERVICE_EXCEPTION", std::string("Exception while starting the tunnel service: ") + e.what());
       return;
     } catch (...) {
-      // Handle unknown exceptions with additional details
-      DWORD error_code = GetLastError();  // Retrieve the last Windows error code
-      std::string error_message = "An unknown error occurred while starting the tunnel service.";
-      if (error_code != 0) {
-        error_message += " Windows Error Code: " + std::to_string(error_code) + ".";
-        error_message += " Description: " + GetLastErrorAsString(error_code);
-      }
-      result->Error("UNKNOWN_ERROR", error_message);  // Error code: UNKNOWN_ERROR
+      result->Error("UNKNOWN_ERROR", "An unknown error occurred while starting the tunnel service.");
       return;
     }
     this->tunnel_name_ = tunnel_name;
@@ -218,6 +213,9 @@ void WireguardDartPlugin::HandleMethodCall(const flutter::MethodCall<flutter::En
 
     try {
       tunnel_service->Stop();
+    } catch (const ServiceControlException &e) {
+      result->Error("SERVICE_EXCEPTION", ServiceErrorMessage("Exception while stopping the tunnel service: ", e));
+      return;
     } catch (const std::runtime_error &e) {
       // Handle runtime errors with a specific error code and detailed message
       std::string error_message = "Runtime error while stopping the tunnel service: ";
@@ -225,25 +223,10 @@ void WireguardDartPlugin::HandleMethodCall(const flutter::MethodCall<flutter::En
       result->Error("RUNTIME_ERROR", error_message);  // Error code: RUNTIME_ERROR
       return;
     } catch (const std::exception &e) {
-      // Handle service exceptions with a specific error code and detailed message
-      DWORD error_code = GetLastError();  // Retrieve the last Windows error code
-      std::string error_message = "Exception while stopping the tunnel service: ";
-      error_message += e.what();
-      if (error_code != 0) {
-        error_message += " Windows Error Code: " + std::to_string(error_code) + ".";
-        error_message += " Description: " + GetLastErrorAsString(error_code);
-      }
-      result->Error("SERVICE_EXCEPTION", error_message);  // Error code: SERVICE_EXCEPTION
+      result->Error("SERVICE_EXCEPTION", std::string("Exception while stopping the tunnel service: ") + e.what());
       return;
     } catch (...) {
-      // Handle unknown exceptions with additional details
-      DWORD error_code = GetLastError();  // Retrieve the last Windows error code
-      std::string error_message = "An unknown error occurred while stopping the tunnel service.";
-      if (error_code != 0) {
-        error_message += " Windows Error Code: " + std::to_string(error_code) + ".";
-        error_message += " Description: " + GetLastErrorAsString(error_code);
-      }
-      result->Error("UNKNOWN_ERROR", error_message);  // Error code: UNKNOWN_ERROR
+      result->Error("UNKNOWN_ERROR", "An unknown error occurred while stopping the tunnel service.");
       return;
     }
 
@@ -264,7 +247,7 @@ void WireguardDartPlugin::HandleMethodCall(const flutter::MethodCall<flutter::En
       auto status = tunnel_service->Status();
       result->Success(ConnectionStatusToString(status));
     } catch (std::exception &e) {
-      result->Error(std::string(e.what()));
+      result->Error("SERVICE_EXCEPTION", e.what());
     }
     return;
   }
@@ -324,14 +307,15 @@ std::string GetLastErrorAsString(DWORD error_code) {
     return "No error.";
   }
 
-  LPSTR message_buffer = nullptr;
+  // Not the A version: its text is in the ANSI code page, and Dart decodes channel strings as UTF-8.
+  LPWSTR message_buffer = nullptr;
   size_t size =
-      FormatMessageA(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL,
-                     error_code, MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT), (LPSTR)&message_buffer, 0, NULL);
+      FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL,
+                     error_code, MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT), (LPWSTR)&message_buffer, 0, NULL);
 
   std::string message;
   if (size != 0 && message_buffer != nullptr) {
-    message.assign(message_buffer, size);
+    message = wireguard_dart::WideToUtf8(std::wstring(message_buffer, size));
     LocalFree(message_buffer);
   } else {
     message = "Unknown error code: " + std::to_string(error_code);

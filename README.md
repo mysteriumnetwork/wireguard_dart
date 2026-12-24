@@ -171,6 +171,27 @@ elevated — `connect()` calls `CreateService`. `wireguard_svc.exe`, `tunnel.dll
 are bundled and copied next to the app executable at build time. `nativeInit()` also stops and
 disables the `RemoteAccess` service, which conflicts with WireGuard routing.
 
+A running service keeps the configuration it was started with, so `connect()` first stops a tunnel
+service that is still running, starting or stopping, then starts it with the new configuration.
+`connect()` blocks the platform thread meanwhile, so this stop gets about 4 seconds. A service that
+is still starting after 2 of them is sent the stop anyway, and if it refuses, again until about 3.4
+seconds. If that is not enough, `connect()` fails with a `SERVICE_EXCEPTION` that names the reason:
+
+- `Service still stopping when the wait timed out`: the stop was sent and keeps going, so a later
+  `connect()` usually succeeds.
+- `Too little time left to stop the service`: less than 0.5 seconds were left, so no stop was sent
+  and the service was left as it was.
+- `Service still starting and refused the stop`: Windows passes a stop to a starting service only if
+  the service accepts one, and WireGuard's does not until it has set up the adapter. A later
+  `connect()` works once the service gets that far or exits; the plugin cannot force it.
+- `Stop service command failed`: any other error from Windows, with its code in the message.
+
+The limit covers only that stop. Writing the config, configuring the service and `StartService`,
+which waits for the service process to register with Windows, come on top. Windows can also hold a
+single `StartService` or `ControlService` call for up to 30 seconds while any service, this one
+included, is slow to answer a control. So on a slow machine or with a hung service `connect()` can
+still block for longer than the 5 seconds after which Windows marks the window Not Responding.
+
 ## Tunnel statistics
 
 `getTunnelStatistics()` returns `TunnelStatistics?` — `totalDownload` (rx), `totalUpload` (tx) and

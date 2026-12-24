@@ -31,6 +31,7 @@
 		3ED1BACC29238F4D00402742 /* WireguardExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 3ED1BAC229238F4D00402742 /* WireguardExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		78838007084FB93A0FDCA120 /* Pods_Runner.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 19C85985BE8F501363EE172C /* Pods_Runner.framework */; };
 		78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */ = {isa = PBXBuildFile; productRef = 78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */; };
+		91BD21FE2D72646AE367CD44 /* RunnerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD7EB3D774BF60854CDBC171 /* RunnerTests.swift */; };
 		AA1A2B3C4D5E6F0000000033 /* WireGuardKit in Frameworks */ = {isa = PBXBuildFile; productRef = AA1A2B3C4D5E6F0000000032 /* WireGuardKit */; };
 /* End PBXBuildFile section */
 
@@ -48,6 +49,13 @@
 			proxyType = 1;
 			remoteGlobalIDString = 3ED1BAC129238F4D00402742;
 			remoteInfo = WireguardExtension;
+		};
+		B58BB947B2EE4ABB81ABA764 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 33CC10E52044A3C60003C045 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 33CC10EC2044A3C60003C045;
+			remoteInfo = Runner;
 		};
 /* End PBXContainerItemProxy section */
 
@@ -103,6 +111,9 @@
 		78E0A7A72DC9AD7400C4905E /* FlutterGeneratedPluginSwiftPackage */ = {isa = PBXFileReference; lastKnownFileType = wrapper; name = FlutterGeneratedPluginSwiftPackage; path = ephemeral/Packages/FlutterGeneratedPluginSwiftPackage; sourceTree = "<group>"; };
 		7AFA3C8E1D35360C0083082E /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Release.xcconfig; sourceTree = "<group>"; };
 		9740EEB21CF90195004384FC /* Debug.xcconfig */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.xcconfig; path = Debug.xcconfig; sourceTree = "<group>"; };
+		A5A85759982408E1CDEBBE1B /* Cocoa.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Cocoa.framework; path = Platforms/MacOSX.platform/Developer/SDKs/MacOSX26.0.sdk/System/Library/Frameworks/Cocoa.framework; sourceTree = DEVELOPER_DIR; };
+		BD7EB3D774BF60854CDBC171 /* RunnerTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RunnerTests.swift; sourceTree = "<group>"; };
+		CC40FF095F0B8C8A65EBBB9B /* RunnerTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RunnerTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		E0A7E28BFE05EA4A41D752C6 /* Pods-Runner.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Runner.release.xcconfig"; path = "Target Support Files/Pods-Runner/Pods-Runner.release.xcconfig"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -122,6 +133,13 @@
 			files = (
 				AA1A2B3C4D5E6F0000000033 /* WireGuardKit in Frameworks */,
 				3ED1BAC429238F4D00402742 /* NetworkExtension.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		83FB82E1949A009C44B3FE89 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -158,6 +176,7 @@
 				33CC10EE2044A3C60003C045 /* Products */,
 				D73912EC22F37F3D000D13A0 /* Frameworks */,
 				1A79FA131AA6920B8B266C76 /* Pods */,
+				EFF4DBAE0AAE7E203AED8DDC /* RunnerTests */,
 			);
 			sourceTree = "<group>";
 		};
@@ -166,6 +185,7 @@
 			children = (
 				33CC10ED2044A3C60003C045 /* wireguard_dart_example.app */,
 				3ED1BAC229238F4D00402742 /* WireguardExtension.appex */,
+				CC40FF095F0B8C8A65EBBB9B /* RunnerTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -223,8 +243,26 @@
 			children = (
 				19C85985BE8F501363EE172C /* Pods_Runner.framework */,
 				3ED1BAC329238F4D00402742 /* NetworkExtension.framework */,
+				E7B83E775D712A467DF482BC /* OS X */,
 			);
 			name = Frameworks;
+			sourceTree = "<group>";
+		};
+		E7B83E775D712A467DF482BC /* OS X */ = {
+			isa = PBXGroup;
+			children = (
+				A5A85759982408E1CDEBBE1B /* Cocoa.framework */,
+			);
+			name = "OS X";
+			sourceTree = "<group>";
+		};
+		EFF4DBAE0AAE7E203AED8DDC /* RunnerTests */ = {
+			isa = PBXGroup;
+			children = (
+				BD7EB3D774BF60854CDBC171 /* RunnerTests.swift */,
+			);
+			name = RunnerTests;
+			path = RunnerTests;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -276,6 +314,24 @@
 			productReference = 3ED1BAC229238F4D00402742 /* WireguardExtension.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		9BB023F7E82A0CD5FF59BA8F /* RunnerTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A4C1FA2C60BFA55AFC699C38 /* Build configuration list for PBXNativeTarget "RunnerTests" */;
+			buildPhases = (
+				0B884748FE31D0EF6AE43AD9 /* Sources */,
+				83FB82E1949A009C44B3FE89 /* Frameworks */,
+				A773E5F5376B66D8A7A15D5D /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				FEC59EC8B531D212BE207632 /* PBXTargetDependency */,
+			);
+			name = RunnerTests;
+			productName = RunnerTests;
+			productReference = CC40FF095F0B8C8A65EBBB9B /* RunnerTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -325,6 +381,7 @@
 				33CC10EC2044A3C60003C045 /* Runner */,
 				33CC111A2044C6BA0003C045 /* Flutter Assemble */,
 				3ED1BAC129238F4D00402742 /* WireguardExtension */,
+				9BB023F7E82A0CD5FF59BA8F /* RunnerTests */,
 			);
 		};
 /* End PBXProject section */
@@ -340,6 +397,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		3ED1BAC029238F4D00402742 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A773E5F5376B66D8A7A15D5D /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -412,6 +476,14 @@
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		0B884748FE31D0EF6AE43AD9 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				91BD21FE2D72646AE367CD44 /* RunnerTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		33CC10E92044A3C60003C045 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -443,6 +515,12 @@
 			target = 3ED1BAC129238F4D00402742 /* WireguardExtension */;
 			targetProxy = 3ED1BACA29238F4D00402742 /* PBXContainerItemProxy */;
 		};
+		FEC59EC8B531D212BE207632 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = Runner;
+			target = 33CC10EC2044A3C60003C045 /* Runner */;
+			targetProxy = B58BB947B2EE4ABB81ABA764 /* PBXContainerItemProxy */;
+		};
 /* End PBXTargetDependency section */
 
 /* Begin PBXVariantGroup section */
@@ -458,6 +536,34 @@
 /* End PBXVariantGroup section */
 
 /* Begin XCBuildConfiguration section */
+		04C03E088F5E3A9A096F6B3F /* Profile */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 12.0;
+				PRODUCT_BUNDLE_IDENTIFIER = network.mysterium.wireguardDartExample.RunnerTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_VERSION = 5.0;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/wireguard_dart_example.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/wireguard_dart_example";
+			};
+			name = Profile;
+		};
+		227D80888FD51418F8BA5756 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 12.0;
+				PRODUCT_BUNDLE_IDENTIFIER = network.mysterium.wireguardDartExample.RunnerTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_VERSION = 5.0;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/wireguard_dart_example.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/wireguard_dart_example";
+			};
+			name = Debug;
+		};
 		338D0CE9231458BD00FA5F75 /* Profile */ = {
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = 7AFA3C8E1D35360C0083082E /* Release.xcconfig */;
@@ -818,6 +924,20 @@
 			};
 			name = Profile;
 		};
+		87FC4A7639C9928CE33BA5E3 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 12.0;
+				PRODUCT_BUNDLE_IDENTIFIER = network.mysterium.wireguardDartExample.RunnerTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_VERSION = 5.0;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/wireguard_dart_example.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/wireguard_dart_example";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -857,6 +977,16 @@
 				3ED1BACE29238F4D00402742 /* Debug */,
 				3ED1BACF29238F4D00402742 /* Release */,
 				3ED1BAD029238F4D00402742 /* Profile */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A4C1FA2C60BFA55AFC699C38 /* Build configuration list for PBXNativeTarget "RunnerTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				87FC4A7639C9928CE33BA5E3 /* Release */,
+				227D80888FD51418F8BA5756 /* Debug */,
+				04C03E088F5E3A9A096F6B3F /* Profile */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
