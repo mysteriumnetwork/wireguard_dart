@@ -259,7 +259,9 @@ if (!switched) {
   are not touched, and the driver finds its own way to the new server past the tunnel's routes.
   Only the `[Peer]` is applied, which is why a configuration with another `[Interface]` answers
   `false`. Addresses are compared as addresses, so `10.0.0.2` and `10.0.0.2/32` are the same; DNS
-  servers are compared in order. The endpoint has to be an IP address.
+  servers are compared in order. The endpoint has to be an IP address. A tunnel an earlier run of
+  the app left connected is picked up by `setupTunnel`, from the configuration file its service was
+  started with, so it can be moved and read after the app restarts.
 - **Android.** The plugin hands the new peers to the running wireguard-go device
   (`GoBackend.setPeers`, which the stock library lacks: it takes the tunnel down and up again for
   any change). The VPN interface Android gave the app, its routes, DNS and the sockets the
@@ -339,7 +341,8 @@ and the script fails if one does while the tunnel is up or switching. `HOLD_B=3s
 gateway slow to answer, so the switch has to wait for a handshake; `MODE=release` builds with R8.
 
 The Windows build of `example/` also builds `wireguard_dart_test.exe`, a gtest runner for the peer
-swap: reading the `[Peer]` of a configuration and what is handed to the driver. Run it from the
+swap: reading the `[Peer]` of a configuration, what is handed to the driver, and reading back the
+tunnel a service is running. Run it from the
 plugin's build directory, or with `ctest`.
 
 CI runs `pub get`, codegen and the test suite on every PR, plus the Android build with its Kotlin

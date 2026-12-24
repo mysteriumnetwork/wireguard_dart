@@ -47,6 +47,8 @@ class ServiceControl {
   void Stop(DWORD timeout_ms = kStopTimeoutMs, DWORD poll_ms = kStopPollMs, DWORD min_stop_ms = 0);
   void Disable();
   ConnectionStatus Status();
+  // The command the service runs, or empty when there is no service.
+  std::wstring CommandLine();
 
  private:
   bool TryStart();

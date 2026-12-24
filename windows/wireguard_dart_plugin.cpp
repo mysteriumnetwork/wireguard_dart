@@ -9,9 +9,7 @@
 #include <libbase64.h>
 #include <windows.h>
 
-#include <filesystem>
 #include <memory>
-#include <sstream>
 
 #include "config_writer.h"
 #include "connection_status.h"
@@ -20,6 +18,7 @@
 #include "peer_swap.h"
 #include "service_control.h"
 #include "tunnel.h"
+#include "tunnel_recovery.h"
 #include "tunnel_stats.h"
 #include "utils.h"
 #include "wireguard.h"
@@ -72,6 +71,22 @@ WireguardDartPlugin::WireguardDartPlugin() {}
 
 WireguardDartPlugin::~WireguardDartPlugin() { this->connection_status_observer_.get()->StopObserving(); }
 
+void WireguardDartPlugin::AdoptRunningTunnel() {
+  if (!this->tunnel_name_.empty()) {
+    return;
+  }
+  try {
+    if (this->tunnel_service_->Status() != ConnectionStatus::connected) {
+      return;
+    }
+    const RunningTunnel running = RecoverRunningTunnel(this->tunnel_service_->CommandLine(), ReadWholeFile);
+    this->tunnel_name_ = running.adapter_name;
+    this->interface_settings_ = running.interface_settings;
+  } catch (const std::exception &) {
+    // Not adopted: a switch then answers false and the app connects again, as before.
+  }
+}
+
 void WireguardDartPlugin::HandleMethodCall(const flutter::MethodCall<flutter::EncodableValue> &call,
                                            std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result) {
   const auto *args = std::get_if<flutter::EncodableMap>(call.arguments());
@@ -119,6 +134,7 @@ void WireguardDartPlugin::HandleMethodCall(const flutter::MethodCall<flutter::En
     if (this->tunnel_service_ != nullptr) {
       // Ensure the observer is started even if the tunnel service already exists
       this->connection_status_observer_.get()->StartObserving(Utf8ToWide(*arg_service_name));
+      AdoptRunningTunnel();
       result->Success();
       return;
     }
@@ -129,6 +145,7 @@ void WireguardDartPlugin::HandleMethodCall(const flutter::MethodCall<flutter::En
       return;
     }
     this->connection_status_observer_.get()->StartObserving(Utf8ToWide(*arg_service_name));
+    AdoptRunningTunnel();
 
     result->Success();
     return;
@@ -157,17 +174,14 @@ void WireguardDartPlugin::HandleMethodCall(const flutter::MethodCall<flutter::En
     // The tunnel service names its UAPI pipe after the config file's basename.
     // Held locally until the service actually starts, so a failure below cannot
     // leave a name pointing at a tunnel that never ran.
-    const std::wstring tunnel_name = std::filesystem::path(wg_config_filename).stem().wstring();
+    const std::wstring tunnel_name = TunnelNameOf(wg_config_filename);
 
     wchar_t module_filename[MAX_PATH];
     GetModuleFileName(NULL, module_filename, MAX_PATH);
     auto current_exec_dir = std::wstring(module_filename);
     current_exec_dir = current_exec_dir.substr(0, current_exec_dir.find_last_of(L"\\/"));
 
-    std::wostringstream service_exec_builder;
-    service_exec_builder << current_exec_dir << "\\wireguard_svc.exe" << L" -service" << L" -config-file=\""
-                         << wg_config_filename << "\"";
-    std::wstring service_exec = service_exec_builder.str();
+    const std::wstring service_exec = ServiceCommandLine(current_exec_dir + L"\\wireguard_svc.exe", wg_config_filename);
 
     try {
       CreateArgs csa = {};

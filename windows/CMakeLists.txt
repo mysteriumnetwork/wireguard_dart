@@ -40,6 +40,8 @@ list(APPEND PLUGIN_SOURCES
   "peer_config.h"
   "peer_swap.cpp"
   "peer_swap.h"
+  "tunnel_recovery.cpp"
+  "tunnel_recovery.h"
   "wireguard_driver.cpp"
   "wireguard_driver.h"
 )
@@ -126,13 +128,15 @@ set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
 set(INSTALL_GTEST OFF CACHE BOOL "Disable installation of googletest" FORCE)
 FetchContent_MakeAvailable(googletest)
 
-# The peer swap, up to the driver call. The plugin class itself needs a
-# Flutter engine, and the driver a running tunnel.
+# The peer swap, up to the driver call, and reading back a running tunnel. The
+# plugin class itself needs a Flutter engine, and the driver a running tunnel.
 add_executable(${TEST_RUNNER}
   test/peer_config_test.cpp
   test/peer_swap_test.cpp
+  test/tunnel_recovery_test.cpp
   "peer_config.cpp"
   "peer_swap.cpp"
+  "tunnel_recovery.cpp"
 )
 apply_standard_settings(${TEST_RUNNER})
 target_include_directories(${TEST_RUNNER} PRIVATE

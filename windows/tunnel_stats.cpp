@@ -60,8 +60,8 @@ std::string ToUapi(const WIREGUARD_INTERFACE *config) {
 }  // namespace
 
 TunnelStatsResult QueryTunnelStats(const std::wstring &adapter_name) {
-  // Set on connect and cleared on disconnect, so an empty name means this
-  // plugin instance has no tunnel of its own to read.
+  // Set on connect or by setupTunnel for a running tunnel, and cleared on
+  // disconnect, so an empty name means there is no tunnel to read.
   if (adapter_name.empty()) {
     return {TunnelStatsStatus::kNoTunnel, "", ""};
   }

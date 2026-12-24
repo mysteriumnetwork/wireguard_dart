@@ -9,6 +9,7 @@
 - darwin: `NEVPNStatus.reasserting` reports as `connected` instead of `unknown`
 - android: the WireGuard library is built from source with `GoBackend.setPeers` added and ships in `android/localmaven`; apps must add that directory as a Maven repository (README, "Android")
 - windows: the switch replaces the peer on the running WireGuardNT adapter; the tunnel service keeps the configuration it was started with and sets it again when the adapter is reinitialised, which puts the first server back
+- windows: `setupTunnel` picks up a tunnel an earlier run of the app left connected, from the configuration file its service was started with, so `switchServer` can move it and `getTunnelStatistics` reads it; before, they answered `false` and `null` until the next `connect`
 - linux: `switchServer` answers `false`
 - windows: `connect()` restarts a tunnel service that is still running, starting or stopping, instead of failing with Windows error 1056 (`ERROR_SERVICE_ALREADY_RUNNING`), so the new configuration takes effect; the stop gets about 4 seconds, and is not sent with less than 0.5 seconds left
 - windows: a service that stops by itself just before it is told to counts as stopped, instead of failing with Windows error 1061 or 1062

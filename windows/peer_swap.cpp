@@ -63,7 +63,7 @@ std::vector<BYTE> PackPeerReplacement(const PeerConfig &peer) {
 
 PeerSwapResult ReplaceTunnelPeer(const RunningTunnel &tunnel, const std::string &wg_quick_config,
                                  const DriverApi *driver) {
-  // Set on connect and cleared on disconnect, like the name the statistics use.
+  // Set on connect or by setupTunnel for a running tunnel, and cleared on disconnect.
   if (tunnel.adapter_name.empty()) {
     return {PeerSwapStatus::kNoTunnel, ""};
   }
