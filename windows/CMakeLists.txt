@@ -36,6 +36,14 @@ list(APPEND PLUGIN_SOURCES
   "utils.h"
   "tunnel_stats.cpp"
   "tunnel_stats.h"
+  "peer_config.cpp"
+  "peer_config.h"
+  "peer_swap.cpp"
+  "peer_swap.h"
+  "tunnel_recovery.cpp"
+  "tunnel_recovery.h"
+  "wireguard_driver.cpp"
+  "wireguard_driver.h"
 )
 
 # Define the plugin library target. Its name must not be changed (see comment
@@ -87,6 +95,8 @@ target_include_directories(${PLUGIN_NAME} INTERFACE
   "${CMAKE_CURRENT_SOURCE_DIR}/lib/wireguard/include"
 )
 target_link_libraries(${PLUGIN_NAME} PRIVATE flutter flutter_wrapper_plugin)
+# inet_pton and htons, for the endpoint of a peer.
+target_link_libraries(${PLUGIN_NAME} PRIVATE ws2_32)
 
 # List of absolute paths to libraries that should be bundled with the plugin.
 # This list could contain prebuilt libraries, or libraries created by an
@@ -97,3 +107,44 @@ set(wireguard_dart_bundled_libraries
   "${CMAKE_CURRENT_SOURCE_DIR}/lib/wireguard_svc/amd64/wireguard_svc.exe"
   PARENT_SCOPE
 )
+
+# === Tests ===
+# Only enable test builds when building the example, so that plugin clients
+# aren't building the tests.
+if(${include_${PROJECT_NAME}_tests})
+set(TEST_RUNNER "${PROJECT_NAME}_test")
+enable_testing()
+
+include(FetchContent)
+# Newer than the Flutter plugin template's release-1.11.0, which CMake 4
+# refuses. Hashed because FetchContent takes whatever the URL serves.
+FetchContent_Declare(
+  googletest
+  URL https://github.com/google/googletest/archive/refs/tags/v1.15.2.zip
+  URL_HASH SHA256=f179ec217f9b3b3f3c6e8b02d3e7eda997b49e4ce26d6b235c9053bec9c0bf9f
+)
+# Prevent overriding the parent project's compiler/linker settings.
+set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
+set(INSTALL_GTEST OFF CACHE BOOL "Disable installation of googletest" FORCE)
+FetchContent_MakeAvailable(googletest)
+
+# The peer swap, up to the driver call, and reading back a running tunnel. The
+# plugin class itself needs a Flutter engine, and the driver a running tunnel.
+add_executable(${TEST_RUNNER}
+  test/peer_config_test.cpp
+  test/peer_swap_test.cpp
+  test/tunnel_recovery_test.cpp
+  "peer_config.cpp"
+  "peer_swap.cpp"
+  "tunnel_recovery.cpp"
+)
+apply_standard_settings(${TEST_RUNNER})
+target_include_directories(${TEST_RUNNER} PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}"
+  "${CMAKE_CURRENT_SOURCE_DIR}/lib/wireguard/include"
+)
+target_link_libraries(${TEST_RUNNER} PRIVATE gtest_main ws2_32)
+
+include(GoogleTest)
+gtest_discover_tests(${TEST_RUNNER})
+endif()

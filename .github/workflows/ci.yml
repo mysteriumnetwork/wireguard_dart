@@ -40,11 +40,49 @@ jobs:
         with:
           flutter-version-file: .fvmrc
 
-      # Nothing else compiles the plugin's Kotlin or runs its unit tests.
+      # Nothing else compiles the plugin's Kotlin or runs its unit tests. The WireGuard
+      # library comes from android/localmaven, so this also checks the example can resolve it.
       - name: Build the example and run the Kotlin tests
         run: |
           cd example && flutter build apk --debug
           cd android && ./gradlew :wireguard_dart:testDebugUnitTest
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v3
+
+      - name: Read the pinned Flutter version
+        id: pinned
+        shell: pwsh
+        run: |
+          $version = (Get-Content .fvmrc -Raw | ConvertFrom-Json).flutter
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ steps.pinned.outputs.version }}
+          channel: stable
+          cache: true
+
+      - run: flutter pub get
+
+      # The only place the C++ is compiled as an app compiles it (MSVC, /W4 /WX).
+      # The example sets include_wireguard_dart_tests, so the gtest runner is built too.
+      - name: Build the example
+        working-directory: example
+        run: flutter build windows --debug
+
+      - name: Plugin tests
+        working-directory: example
+        shell: pwsh
+        run: |
+          $runner = Get-ChildItem -Path build\windows\x64 -Recurse `
+            -Filter wireguard_dart_test.exe | Select-Object -First 1
+          if (-not $runner) { throw "wireguard_dart_test.exe was not built" }
+          & $runner.FullName
+          if ($LASTEXITCODE -ne 0) { throw "plugin tests failed" }
 
   apple:
     runs-on: macos-latest

@@ -5,7 +5,7 @@
 #include <sstream>
 #include <vector>
 
-#include "wireguard.h"
+#include "wireguard_driver.h"
 
 // Defined in wireguard_dart_plugin.cpp, declared here the same way it is there.
 std::string GetLastErrorAsString(DWORD error_code);
@@ -21,39 +21,6 @@ constexpr DWORD64 k100nsPerSecond = 10000000ULL;
 // The driver reports what it needs when it is not, and the read is retried.
 constexpr DWORD kInitialConfigBytes = 1024;
 constexpr int kConfigReadAttempts = 4;
-
-struct DriverApi {
-  WIREGUARD_OPEN_ADAPTER_FUNC *open_adapter;
-  WIREGUARD_CLOSE_ADAPTER_FUNC *close_adapter;
-  WIREGUARD_GET_CONFIGURATION_FUNC *get_configuration;
-};
-
-// Resolved once. The DLL ships beside the executable and stays loaded for the
-// lifetime of the process, so a poll running every second must not pay for a
-// load and three lookups each time.
-const DriverApi *Driver() {
-  static const DriverApi *const api = []() -> const DriverApi * {
-    const HMODULE library = LoadLibraryExW(L"wireguard.dll", nullptr,
-                                           LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
-    if (library == nullptr) {
-      return nullptr;
-    }
-    static DriverApi resolved{};
-    resolved.open_adapter = reinterpret_cast<WIREGUARD_OPEN_ADAPTER_FUNC *>(
-        reinterpret_cast<void *>(GetProcAddress(library, "WireGuardOpenAdapter")));
-    resolved.close_adapter = reinterpret_cast<WIREGUARD_CLOSE_ADAPTER_FUNC *>(
-        reinterpret_cast<void *>(GetProcAddress(library, "WireGuardCloseAdapter")));
-    resolved.get_configuration = reinterpret_cast<WIREGUARD_GET_CONFIGURATION_FUNC *>(
-        reinterpret_cast<void *>(GetProcAddress(library, "WireGuardGetConfiguration")));
-    if (resolved.open_adapter == nullptr || resolved.close_adapter == nullptr ||
-        resolved.get_configuration == nullptr) {
-      FreeLibrary(library);
-      return nullptr;
-    }
-    return &resolved;
-  }();
-  return api;
-}
 
 TunnelStatsResult Failure(const std::string &what, DWORD error_code) {
   std::string message = what;
@@ -93,8 +60,8 @@ std::string ToUapi(const WIREGUARD_INTERFACE *config) {
 }  // namespace
 
 TunnelStatsResult QueryTunnelStats(const std::wstring &adapter_name) {
-  // Set on connect and cleared on disconnect, so an empty name means this
-  // plugin instance has no tunnel of its own to read.
+  // Set on connect or by setupTunnel for a running tunnel, and cleared on
+  // disconnect, so an empty name means there is no tunnel to read.
   if (adapter_name.empty()) {
     return {TunnelStatsStatus::kNoTunnel, "", ""};
   }
@@ -109,7 +76,7 @@ TunnelStatsResult QueryTunnelStats(const std::wstring &adapter_name) {
     const DWORD error_code = GetLastError();
     // The adapter goes away with the tunnel service, so a missing one is the
     // ordinary disconnected state rather than something to report.
-    if (error_code == ERROR_FILE_NOT_FOUND || error_code == ERROR_PATH_NOT_FOUND) {
+    if (IsMissingAdapter(error_code)) {
       return {TunnelStatsStatus::kNoTunnel, "", ""};
     }
     return Failure("Could not open the WireGuard adapter.", error_code);

@@ -1006,7 +1006,7 @@
 			repositoryURL = "https://github.com/mysteriumnetwork/wireguard-apple.git";
 			requirement = {
 				kind = upToNextMinorVersion;
-				minimumVersion = 0.6.0;
+				minimumVersion = 0.7.0;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */

@@ -192,6 +192,47 @@ public class WireguardDartPlugin: NSObject, FlutterPlugin {
                             message: "could not start VPN tunnel: \(error)"))
                 }
             }
+        case "switchServer":
+            guard let cfg = (call.arguments as? [String: Any])?["cfg"] as? String else {
+                result(nativeFlutterError(message: "required argument: 'cfg'"))
+                return
+            }
+            let fail = { (reason: String) in
+                Logger.main.error("Switch server ERROR: \(reason)")
+                result(nativeFlutterError(message: "could not switch server: \(reason)"))
+            }
+            // Reasserting reads as connected on the Dart side: an earlier switch still applying.
+            guard let session = vpnManager?.connection as? NETunnelProviderSession,
+                session.status == .connected || session.status == .reasserting
+            else {
+                // Nothing to move in place, as on Android and Windows: the caller connects instead.
+                Logger.main.debug("switchServer: no connected tunnel")
+                result(false)
+                return
+            }
+            send(
+                WireGuardProviderMessage.update(wgQuickConfig: cfg).data, to: session,
+                timeout: Self.switchTimeout
+            ) { outcome in
+                switch outcome {
+                case .success(nil):
+                    // An extension built before the switch answers nothing to a message it does not know.
+                    Logger.main.debug("switchServer: the tunnel extension cannot switch in place")
+                    result(false)
+                case .success(let reply?):
+                    switch WireGuardUpdateReply(data: reply) {
+                    case .updated:
+                        Logger.main.debug("Switch server OK")
+                        result(true)
+                    case .failed(let reason):
+                        fail(reason)
+                    case nil:
+                        fail("unreadable reply")
+                    }
+                case .failure(let error):
+                    fail(error.localizedDescription)
+                }
+            }
         case "disconnect":
             guard let mgr = vpnManager else {
                 Logger.main.error(
@@ -229,42 +270,17 @@ public class WireguardDartPlugin: NSObject, FlutterPlugin {
                 return
             }
 
-            // Both the reply and the timeout hop to the main queue, so this flag
-            // is only ever touched there — calling `result` twice trips a
-            // Flutter assertion.
-            var didRespond = false
-            // Cancelled as soon as a reply lands, so a consumed FlutterResult is
-            // not retained until the deadline on every poll.
-            var timeout: DispatchWorkItem?
-            let respond: (String?) -> Void = { uapi in
-                DispatchQueue.main.async {
-                    guard !didRespond else { return }
-                    didRespond = true
-                    // cancel() alone leaves the work item — and through it this
-                    // closure and the consumed FlutterResult — retained by the
-                    // captured box, so drop the reference to break the cycle.
-                    timeout?.cancel()
-                    timeout = nil
-                    result(uapi)
+            // Asks WireGuardTunnelProvider for the runtime configuration, returned
+            // as UAPI text. Parsed on the Dart side.
+            send(WireGuardProviderMessage.runtimeConfiguration.data, to: session, timeout: 2) {
+                outcome in
+                switch outcome {
+                case .success(let reply):
+                    result(reply.flatMap { String(data: $0, encoding: .utf8) })
+                case .failure(let error):
+                    Logger.main.error("tunnelStatistics: \(error.localizedDescription)")
+                    result(nil)
                 }
-            }
-            timeout = DispatchWorkItem {
-                Logger.main.error("tunnelStatistics: timed out waiting for the extension")
-                respond(nil)
-            }
-
-            do {
-                // A single zero byte asks WireGuardTunnelProvider for the runtime
-                // configuration, returned as UAPI text. Parsed on the Dart side.
-                try session.sendProviderMessage(Data([0])) { response in
-                    respond(response.flatMap { String(data: $0, encoding: .utf8) })
-                }
-                // An extension that never replies would otherwise leave the Dart
-                // future pending forever and stall the caller's poll loop.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: timeout!)
-            } catch {
-                Logger.main.error("tunnelStatistics: \(error)")
-                respond(nil)
             }
         case "checkTunnelConfiguration":
             guard let args = call.arguments as? [String: Any],
@@ -338,6 +354,48 @@ public class WireguardDartPlugin: NSObject, FlutterPlugin {
 
         default:
             result(FlutterMethodNotImplemented)
+        }
+    }
+
+    /// Covers resolving the endpoint and up to 5 s of new network settings in the extension.
+    private static let switchTimeout: TimeInterval = 15
+
+    /// Sends `message` to the tunnel extension and reports its reply exactly once,
+    /// on the main queue. An extension that never replies would otherwise leave
+    /// the Dart future pending forever, so silence past `timeout` is a failure.
+    private func send(
+        _ message: Data, to session: NETunnelProviderSession, timeout: TimeInterval,
+        completion: @escaping (Result<Data?, Error>) -> Void
+    ) {
+        // Both the reply and the timeout hop to the main queue, so this flag
+        // is only ever touched there — calling `result` twice trips a
+        // Flutter assertion.
+        var didRespond = false
+        // Cancelled once a reply lands; GCD still holds it until the deadline.
+        var deadline: DispatchWorkItem?
+        let respond: (Result<Data?, Error>) -> Void = { outcome in
+            DispatchQueue.main.async {
+                guard !didRespond else { return }
+                didRespond = true
+                // cancel() alone leaves the work item — and through it this
+                // closure and the consumed FlutterResult — retained by the
+                // captured box, so drop the reference to break the cycle.
+                deadline?.cancel()
+                deadline = nil
+                completion(outcome)
+            }
+        }
+        deadline = DispatchWorkItem {
+            respond(.failure(NoReplyError()))
+        }
+
+        do {
+            try session.sendProviderMessage(message) { reply in
+                respond(.success(reply))
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + timeout, execute: deadline!)
+        } catch {
+            respond(.failure(error))
         }
     }
 
@@ -430,4 +488,8 @@ public class WireguardDartPlugin: NSObject, FlutterPlugin {
                 ])
         }
     }
+}
+
+private struct NoReplyError: LocalizedError {
+    var errorDescription: String? { "timed out waiting for the tunnel extension" }
 }

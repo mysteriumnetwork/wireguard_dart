@@ -10,7 +10,6 @@ import com.wireguard.config.Config
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import java.io.ByteArrayInputStream
 import java.util.concurrent.Executors
 
 class WireguardBackend private constructor(
@@ -92,7 +91,7 @@ class WireguardBackend private constructor(
                     throw Exception("Failed to start WireguardWrapperService")
                 }
 
-                val cfg = Config.parse(ByteArrayInputStream(cfgString.toByteArray()))
+                val cfg = parseConfig(cfgString)
                 currentConfig = cfg
 
                 // Initialize tunnel if needed
@@ -131,6 +130,18 @@ class WireguardBackend private constructor(
                 )
             }
         }
+    }
+
+    /** False when no tunnel runs or [cfgString] changes its interface: connect again instead. */
+    suspend fun switchServer(cfgString: String): Boolean = withContext(wireGuardDispatcher) {
+        val tunnel = currentTunnel ?: return@withContext false
+        // currentConfig outlives a disconnect, so the backend's state decides what is running.
+        currentConfig = replaceTunnelPeers(backend.getState(tunnel), currentConfig, cfgString) {
+            backend.setPeers(tunnel, it)
+        } ?: return@withContext false
+        _latestStats = null
+        Log.d(serviceTag, "Tunnel '${tunnel.getName()}' moved to another server")
+        true
     }
 
     fun stopService(context: Context) {

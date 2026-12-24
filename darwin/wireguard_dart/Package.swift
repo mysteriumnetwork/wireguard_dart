@@ -13,7 +13,7 @@ let package = Package(
   ],
   dependencies: [
     .package(name: "FlutterFramework", path: "../FlutterFramework"),
-    .package(url: "https://github.com/mysteriumnetwork/wireguard-apple.git", from: "0.6.0")
+    .package(url: "https://github.com/mysteriumnetwork/wireguard-apple.git", from: "0.7.0")
   ],
   targets: [
     .target(

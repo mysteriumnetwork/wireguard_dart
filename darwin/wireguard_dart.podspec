@@ -26,6 +26,6 @@ Wireguard Dart SDK for iOS/macOS
   s.ios.deployment_target = "15.0"
   s.osx.deployment_target = "12.0"
 
-  s.dependency "WireGuardKit", "0.6.0"
+  s.dependency "WireGuardKit", "0.7.0"
 
 end

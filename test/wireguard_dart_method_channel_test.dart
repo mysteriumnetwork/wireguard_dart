@@ -15,6 +15,8 @@ void main() {
   var throwPlatformException = false;
   Object? configurationResponse;
   var throwConfigurationError = false;
+  Future<Object?> Function() switchResponse = () async => null;
+  final switchCalls = <MethodCall>[];
 
   void mockChannel({bool implemented = true}) {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
@@ -35,6 +37,10 @@ void main() {
           }
           return configurationResponse;
         }
+        if (call.method == 'switchServer') {
+          switchCalls.add(call);
+          return switchResponse();
+        }
         return null;
       },
     );
@@ -45,6 +51,8 @@ void main() {
     throwPlatformException = false;
     configurationResponse = null;
     throwConfigurationError = false;
+    switchResponse = () async => null;
+    switchCalls.clear();
     mockChannel();
   });
 
@@ -159,6 +167,42 @@ void main() {
       await expectLater(
         check(),
         throwsA(isA<PlatformException>().having((e) => e.code, 'code', 'err_native')),
+      );
+    });
+  });
+
+  group('switchServer', () {
+    test('sends the configuration and reports the move', () async {
+      switchResponse = () async => true;
+
+      expect(await platform.switchServer(cfg: 'wg-quick config'), isTrue);
+
+      expect(switchCalls.single.arguments, {'cfg': 'wg-quick config'});
+    });
+
+    test('is false when the tunnel extension does not know the message', () async {
+      switchResponse = () async => false;
+
+      expect(await platform.switchServer(cfg: 'wg-quick config'), isFalse);
+    });
+
+    test('is false on a platform that cannot move a tunnel', () async {
+      switchResponse = () async => throw MissingPluginException();
+
+      expect(await platform.switchServer(cfg: 'wg-quick config'), isFalse);
+    });
+
+    test('is false when the platform answers nothing', () async {
+      expect(await platform.switchServer(cfg: 'wg-quick config'), isFalse);
+    });
+
+    test('throws when the move was tried and failed', () async {
+      switchResponse = () async =>
+          throw PlatformException(code: 'NATIVE_ERR', message: 'could not switch server');
+
+      await expectLater(
+        platform.switchServer(cfg: 'wg-quick config'),
+        throwsA(isA<PlatformException>().having((e) => e.code, 'code', 'NATIVE_ERR')),
       );
     });
   });

@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include <string>
+#include <vector>
 
 #include "utils.h"
 
@@ -273,6 +274,34 @@ void ServiceControl::Stop(DWORD timeout_ms, DWORD poll_ms, DWORD min_stop_ms) {
 
   CloseServiceHandle(service);
   CloseServiceHandle(service_manager);
+}
+
+std::wstring ServiceControl::CommandLine() {
+  SC_HANDLE service_manager = OpenSCManager(NULL, NULL, SC_MANAGER_CONNECT);
+  if (service_manager == NULL) {
+    const DWORD error_code = GetLastError();
+    throw ServiceControlException("Failed to open service manager", error_code);
+  }
+
+  SC_HANDLE service = OpenService(service_manager, service_name_.c_str(), SERVICE_QUERY_CONFIG);
+  if (service == NULL) {
+    CloseServiceHandle(service_manager);
+    return L"";
+  }
+
+  std::wstring command;
+  DWORD bytes_needed = 0;
+  QueryServiceConfig(service, NULL, 0, &bytes_needed);
+  std::vector<BYTE> buffer(bytes_needed);
+  auto *config = reinterpret_cast<LPQUERY_SERVICE_CONFIG>(buffer.data());
+  if (bytes_needed > 0 && QueryServiceConfig(service, config, bytes_needed, &bytes_needed) &&
+      config->lpBinaryPathName != NULL) {
+    command = config->lpBinaryPathName;
+  }
+
+  CloseServiceHandle(service);
+  CloseServiceHandle(service_manager);
+  return command;
 }
 
 void ServiceControl::Disable() {
