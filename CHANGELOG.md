@@ -8,6 +8,11 @@
 - windows: service control errors from `nativeInit()`, `status()` and the service setup in `connect()` have the code `SERVICE_EXCEPTION` and the text as the message, as the others from `connect()` and `disconnect()` do; the text was the code before
 - windows: a stop that times out reports `Service still stopping when the wait timed out` with Windows error 1460 (`ERROR_TIMEOUT`) instead of `Disconnect timed out`
 - windows: the description in an error is sent as UTF-8, so on a Windows in a language such as Russian the error reaches Dart as a `PlatformException` instead of a `FormatException`
+- android: a VPN consent result answers `setupTunnel()` once; a second result, from a second dialog or from the one `connect()` opens, crashed the app with `IllegalStateException: Reply already submitted`
+- android: `setupTunnel()` while its consent dialog is open fails with `err_setup_tunnel` (`A consent dialog is already open`) instead of opening a second dialog
+- android: `setupTunnel()` completes when consent is already granted; it never answered before
+- android: `setupTunnel()` fails with `err_setup_tunnel` when no activity is attached, or when the activity goes away during the dialog, instead of never answering
+- android: consent and notification permission results still arrive after the activity is recreated for a configuration change
 
 ## [0.6.1](https://github.com/mysteriumnetwork/wireguard_dart/tree/0.6.0) (2024-02-12)
 

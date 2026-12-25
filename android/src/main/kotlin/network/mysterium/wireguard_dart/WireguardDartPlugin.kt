@@ -39,7 +39,7 @@ class WireguardDartPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, Acti
     private var activity: Activity? = null
     private var tunnel: WireguardTunnel? = null
     private var tunnelName: String? = null
-    private var permissionsResultCallback: MethodChannel.Result? = null
+    private val consent = PendingConsent<MethodChannel.Result>()
 
     private var activityBinding: ActivityPluginBinding? = null
 
@@ -106,15 +106,19 @@ class WireguardDartPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, Acti
 
     override fun onDetachedFromActivityForConfigChanges() {
         activityBinding?.removeRequestPermissionsResultListener(notificationPermissionManager)
+        activityBinding?.removeActivityResultListener(this)
+        activityBinding = null
         activity = null
     }
 
-    override fun onReattachedToActivityForConfigChanges(activityPluginBinding: ActivityPluginBinding) {
-        activity = activityPluginBinding.activity
-    }
+    // The new binding has none of the old one's listeners: without them a consent result goes nowhere.
+    override fun onReattachedToActivityForConfigChanges(activityPluginBinding: ActivityPluginBinding) =
+        onAttachedToActivity(activityPluginBinding)
 
     override fun onDetachedFromActivity() {
-        activity = null
+        onDetachedFromActivityForConfigChanges()
+        // The dialog's result can no longer arrive, so the waiting call is answered here.
+        consent.take()?.let { flutterError(it, "err_setup_tunnel", "Activity detached during consent") }
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
@@ -128,7 +132,8 @@ class WireguardDartPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, Acti
         // Existing VPN permission handling
         if (requestCode == PERMISSIONS_REQUEST_CODE) {
             havePermission = resultCode == Activity.RESULT_OK
-            permissionsResultCallback?.let { callback ->
+            // Taken, not read: a later consent result must not answer the same call again.
+            consent.take()?.let { callback ->
                 if (havePermission) {
                     flutterSuccess(callback, null)
                 } else {
@@ -195,15 +200,28 @@ class WireguardDartPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, Acti
     }
 
     private fun setupTunnel(tunnelName: String, result: MethodChannel.Result) {
-        scope.launch(Dispatchers.IO) {
-            if (Tunnel.isNameInvalid(tunnelName)) {
-                flutterError(result, "Tunnel name is invalid")
-                return@launch
-            }
-            permissionsResultCallback = result
-            checkPermission()
-            initTunnel(tunnelName)
+        if (Tunnel.isNameInvalid(tunnelName)) {
+            flutterError(result, "Tunnel name is invalid")
+            return
         }
+        initTunnel(tunnelName)
+        val intent = GoBackend.VpnService.prepare(activity ?: context)
+        havePermission = intent == null
+        if (intent == null) {
+            flutterSuccess(result, null)
+            return
+        }
+        val host = activity
+        if (host == null) {
+            flutterError(result, "err_setup_tunnel", "Activity is not attached")
+            return
+        }
+        // One dialog at a time: a second would answer one call twice and leave the other waiting.
+        if (!consent.hold(result)) {
+            flutterError(result, "err_setup_tunnel", "A consent dialog is already open")
+            return
+        }
+        host.startActivityForResult(intent, PERMISSIONS_REQUEST_CODE)
     }
 
     private fun initTunnel(tunnelName: String) {
