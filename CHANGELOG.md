@@ -9,7 +9,8 @@
 - windows: a stop that times out reports `Service still stopping when the wait timed out` with Windows error 1460 (`ERROR_TIMEOUT`) instead of `Disconnect timed out`
 - windows: the description in an error is sent as UTF-8, so on a Windows in a language such as Russian the error reaches Dart as a `PlatformException` instead of a `FormatException`
 - android: a VPN consent result answers `setupTunnel()` once; a second result, from a second dialog or from the one `connect()` opens, crashed the app with `IllegalStateException: Reply already submitted`
-- android: `setupTunnel()` while its consent dialog is open fails with `err_setup_tunnel` (`A consent dialog is already open`) instead of opening a second dialog
+- android: `setupTunnel()` while its consent dialog is open fails with `err_setup_tunnel` (`A consent dialog is already open`) instead of opening a second dialog, and leaves the tunnel the waiting call set up as it is
+- android: `setupTunnel()` fails with `err_setup_tunnel` when the consent dialog cannot be opened, instead of leaving every later `setupTunnel()` refused as if one were open
 - android: `setupTunnel()` completes when consent is already granted; it never answered before
 - android: `setupTunnel()` fails with `err_setup_tunnel` when no activity is attached, or when the activity goes away during the dialog, instead of never answering
 - android: consent and notification permission results still arrive after the activity is recreated for a configuration change

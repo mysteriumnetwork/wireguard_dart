@@ -204,10 +204,10 @@ class WireguardDartPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, Acti
             flutterError(result, "Tunnel name is invalid")
             return
         }
-        initTunnel(tunnelName)
         val intent = GoBackend.VpnService.prepare(activity ?: context)
         havePermission = intent == null
         if (intent == null) {
+            initTunnel(tunnelName)
             flutterSuccess(result, null)
             return
         }
@@ -221,7 +221,16 @@ class WireguardDartPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, Acti
             flutterError(result, "err_setup_tunnel", "A consent dialog is already open")
             return
         }
-        host.startActivityForResult(intent, PERMISSIONS_REQUEST_CODE)
+        // Only once accepted: a refused call must not rename the tunnel the waiting one set up.
+        initTunnel(tunnelName)
+        try {
+            host.startActivityForResult(intent, PERMISSIONS_REQUEST_CODE)
+        } catch (e: Exception) {
+            // No dialog, so no result will ever release the call.
+            consent.take()?.let {
+                flutterError(it, "err_setup_tunnel", "Could not open the consent dialog: ${e.message}")
+            }
+        }
     }
 
     private fun initTunnel(tunnelName: String) {
