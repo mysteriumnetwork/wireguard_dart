@@ -2,20 +2,15 @@
 #include <windows.h>
 
 #include <atomic>
+#include <memory>
 #include <cstdio>
 #include <sstream>
 #include <string>
 #include <thread>
 
+#include "connection_status_observer.h"
 #include "service_control.h"
 
-namespace wireguard_dart {
-std::string ErrorWithCode(const char *msg, unsigned long error_code) {
-  std::ostringstream builder;
-  builder << msg << " (" << error_code << ")";
-  return builder.str();
-}
-}  // namespace wireguard_dart
 
 namespace {
 
@@ -77,32 +72,19 @@ bool CreateSucceeds(ServiceControl &control, DWORD *took_ms) {
   }
 }
 
-// Same loop as ConnectionStatusObserver, which setupTunnel starts before any connect.
-std::atomic<bool> g_watcher_done{false};
-std::atomic<DWORD> g_watcher_status{0};
+class RecordingSink : public flutter::EventSink<flutter::EncodableValue> {
+ public:
+  std::atomic<int> events{0};
 
-void CALLBACK OnNotify(void *ptr) {
-  g_watcher_status = static_cast<SERVICE_NOTIFY *>(ptr)->dwNotificationStatus;
-}
+ protected:
+  void SuccessInternal(const flutter::EncodableValue *) override { ++events; }
+  void ErrorInternal(const std::string &, const std::string &, const flutter::EncodableValue *) override {}
+  void EndOfStreamInternal() override {}
+};
 
-void Watch(SC_HANDLE service_manager, SC_HANDLE service) {
-  SERVICE_NOTIFY notify = {0};
-  notify.dwVersion = SERVICE_NOTIFY_STATUS_CHANGE;
-  notify.pfnNotifyCallback = &OnNotify;
-  for (;;) {
-    const DWORD result = NotifyServiceStatusChange(
-        service, SERVICE_NOTIFY_RUNNING | SERVICE_NOTIFY_START_PENDING | SERVICE_NOTIFY_STOPPED | SERVICE_NOTIFY_STOP_PENDING |
-                     SERVICE_NOTIFY_DELETE_PENDING,
-        &notify);
-    if (result != ERROR_SUCCESS) {
-      g_watcher_status = result;
-      break;
-    }
-    SleepEx(INFINITE, TRUE);
-  }
-  CloseServiceHandle(service);
-  CloseServiceHandle(service_manager);
-  g_watcher_done = true;
+int EventsWithin(RecordingSink *sink, int before, DWORD ms) {
+  for (DWORD waited = 0; sink->events == before && waited < ms; waited += 100) Sleep(100);
+  return sink->events - before;
 }
 
 void RecreatesAServiceWhoseKeyIsGone() {
@@ -117,38 +99,43 @@ void RecreatesAServiceWhoseKeyIsGone() {
   Remove(L"CreateTestA");
 }
 
-void RecreatesItWhileTheObserverHoldsAHandle() {
-  std::printf("\nrecreates it while a status observer holds a handle\n");
+void TheObserverFollowsTheRecreatedService() {
+  std::printf("\nthe status observer lets go of the deleted service and follows the new one\n");
   ServiceControl control(L"CreateTestB");
   DWORD took = 0;
   Check(CreateSucceeds(control, &took), "first Create");
   DeleteKey(L"CreateTestB");
-  SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_ALL_ACCESS);
-  SC_HANDLE watched = OpenServiceW(scm, L"CreateTestB", SERVICE_QUERY_STATUS | SERVICE_INTERROGATE);
-  Check(watched != nullptr, "observer opens the keyless service");
-  std::thread watcher(Watch, scm, watched);
+  wireguard_dart::ConnectionStatusObserver observer;
+  auto owned = std::make_unique<RecordingSink>();
+  RecordingSink *sink = owned.get();
+  observer.OnListen(nullptr, std::move(owned));
+  observer.StartObserving(L"CreateTestB");  // as setupTunnel does
   Sleep(300);
-  Check(!g_watcher_done, "observer still watching before Create");
   const bool created = CreateSucceeds(control, &took);
   std::printf("  Create took %lu ms\n", took);
   Check(created, "Create on the keyless service");
   Check(Readable(L"CreateTestB"), "service readable again");
-  for (int i = 0; i < 50 && !g_watcher_done; ++i) Sleep(100);
-  std::printf("  observer last status %lu\n", g_watcher_status.load());
-  Check(g_watcher_done, "observer let go of the deleted service");
-  if (g_watcher_done) {
-    watcher.join();
-  } else {
-    watcher.detach();
-  }
+  observer.StartObserving(L"");  // as connect does right after Create
+  Sleep(300);
+  int before = sink->events;
+  SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_ALL_ACCESS);
+  SC_HANDLE s = OpenServiceW(scm, L"CreateTestB", SERVICE_START);
+  StartServiceW(s, 0, nullptr);
+  CloseServiceHandle(s);
+  CloseServiceHandle(scm);
+  const int on_start = EventsWithin(sink, before, 2000);
+  before = sink->events;
   Remove(L"CreateTestB");
+  const int on_delete = EventsWithin(sink, before, 2000);
+  std::printf("  events from the new service: %d on start, %d on delete\n", on_start, on_delete);
+  Check(on_start + on_delete > 0, "observer watches the new service");
 }
 
 }  // namespace
 
 int main() {
   RecreatesAServiceWhoseKeyIsGone();
-  RecreatesItWhileTheObserverHoldsAHandle();
+  TheObserverFollowsTheRecreatedService();
   std::printf("\n%d failure(s)\n", g_failures);
   return g_failures == 0 ? 0 : 1;
 }

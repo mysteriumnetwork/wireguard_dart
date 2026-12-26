@@ -8,11 +8,15 @@ on:
 jobs:
   probe:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - run: cmd /c ver
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version-file: .fvmrc
+      - run: flutter precache --windows
       - run: |
-          cmake -S scm_probe -B build
+          cmake -S scm_probe -B build -DFLUTTER_ROOT="$env:FLUTTER_ROOT"
           cmake --build build --config Release
       - run: build/Release/create_test.exe
+        timeout-minutes: 3
