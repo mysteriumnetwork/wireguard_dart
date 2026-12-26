@@ -38,6 +38,8 @@ void ConnectionStatusObserver::StartObserving(std::wstring service_name) {
     return;
   }
 
+  // One that ended on its own, as when its service was deleted, must be joined before it is replaced.
+  StopObserving();
   m_running.store(true);
   m_watch_thread_stop.store(false);
   watch_thread = std::thread(&ConnectionStatusObserver::StartObservingThreadProc, this, service_manager, service);
@@ -61,19 +63,23 @@ void ConnectionStatusObserver::StartObservingThreadProc(SC_HANDLE service_manage
   s_notify.pfnNotifyCallback = &ServiceNotifyCallback;
   s_notify.pContext = static_cast<void*>(this);
   while (!m_watch_thread_stop.load()) {
-    if (NotifyServiceStatusChange(service,
+    // Delete pending wakes the loop to let go of a deleted service, which then can be created again.
+    const DWORD result =
+        NotifyServiceStatusChange(service,
                                   SERVICE_NOTIFY_RUNNING | SERVICE_NOTIFY_START_PENDING | SERVICE_NOTIFY_STOPPED |
-                                      SERVICE_NOTIFY_STOP_PENDING,
-                                  &s_notify) == ERROR_SUCCESS) {
+                                      SERVICE_NOTIFY_STOP_PENDING | SERVICE_NOTIFY_DELETE_PENDING,
+                                  &s_notify);
+    if (result == ERROR_SUCCESS) {
       ::SleepEx(INFINITE, true);
     } else {
-      std::cerr << "Failed to notify service status change: " << GetLastError() << std::endl;
+      std::cerr << "Failed to notify service status change: " << result << std::endl;
       break;
     }
   }
+  // Cleared first: once the handle closes, connect can recreate the service and restart the observer.
+  m_running.store(false);
   CloseServiceHandle(service);
   CloseServiceHandle(service_manager);
-  m_running.store(false);
 }
 
 void CALLBACK ConnectionStatusObserver::ServiceNotifyCallback(void* ptr) {

@@ -37,6 +37,7 @@ ServiceControlException::ServiceControlException(const std::string &msg, DWORD e
     : reason_(msg), error_code_(errc), refused_starting_(starting), message_(ErrorWithCode(msg.c_str(), errc)) {}
 
 void ServiceControl::Create(CreateArgs args) {
+  const DWORD create_began = GetTickCount();
   SC_HANDLE service_manager = OpenSCManager(NULL, NULL, SC_MANAGER_ALL_ACCESS);
   if (service_manager == NULL) {
     const DWORD error_code = GetLastError();
@@ -46,35 +47,59 @@ void ServiceControl::Create(CreateArgs args) {
   // Attempt to open and re-configure existing service by name.
   // Otherwise create a new one.
   SC_HANDLE service = OpenService(service_manager, &service_name_[0], SERVICE_ALL_ACCESS);
+  if (service != NULL && !ChangeServiceConfig(service, SERVICE_WIN32_OWN_PROCESS, SERVICE_DEMAND_START,
+                                              SERVICE_ERROR_NORMAL, args.executable_and_args.c_str(), NULL, NULL,
+                                              args.dependencies.c_str(), NULL, NULL, &service_name_[0])) {
+    const DWORD error_code = GetLastError();
+    // SCM still lists the service but its registry key is gone (2), or an earlier connect deleted it (1072).
+    if (error_code != ERROR_FILE_NOT_FOUND && error_code != ERROR_SERVICE_MARKED_FOR_DELETE) {
+      CloseServiceHandle(service);
+      CloseServiceHandle(service_manager);
+      throw ServiceControlException("Failed to re-configure the service", error_code);
+    }
+    try {
+      // A running service is only removed once it stops.
+      StopForRestart(create_began);
+    } catch (...) {
+      CloseServiceHandle(service);
+      CloseServiceHandle(service_manager);
+      throw;
+    }
+    const DWORD delete_error = DeleteService(service) ? ERROR_SUCCESS : GetLastError();
+    CloseServiceHandle(service);
+    service = NULL;
+    if (delete_error != ERROR_SUCCESS && delete_error != ERROR_SERVICE_MARKED_FOR_DELETE) {
+      CloseServiceHandle(service_manager);
+      throw ServiceControlException("Failed to delete the service its registry key is gone from", delete_error);
+    }
+  }
+
   if (service == NULL) {
-    // Create a new service
-    service = CreateService(service_manager,                   // SCM database
-                            &service_name_[0],                 // name of service
-                            &service_name_[0],                 // service name to display
-                            SERVICE_ALL_ACCESS,                // desired access
-                            SERVICE_WIN32_OWN_PROCESS,         // service type
-                            SERVICE_DEMAND_START,              // start type
-                            SERVICE_ERROR_NORMAL,              // error control type
-                            args.executable_and_args.c_str(),  // path to service's binary
-                            NULL,                              // no load ordering group
-                            NULL,                              // no tag identifier
-                            args.dependencies.c_str(),
-                            NULL,  // LocalSystem account
-                            NULL);
+    // Another handle, such as the status observer's, keeps a deleted service until it is closed.
+    for (;;) {
+      service = CreateService(service_manager,                   // SCM database
+                              &service_name_[0],                 // name of service
+                              &service_name_[0],                 // service name to display
+                              SERVICE_ALL_ACCESS,                // desired access
+                              SERVICE_WIN32_OWN_PROCESS,         // service type
+                              SERVICE_DEMAND_START,              // start type
+                              SERVICE_ERROR_NORMAL,              // error control type
+                              args.executable_and_args.c_str(),  // path to service's binary
+                              NULL,                              // no load ordering group
+                              NULL,                              // no tag identifier
+                              args.dependencies.c_str(),
+                              NULL,  // LocalSystem account
+                              NULL);
+      if (service != NULL || GetLastError() != ERROR_SERVICE_MARKED_FOR_DELETE ||
+          GetTickCount() - create_began >= kRestartTimeoutMs) {
+        break;
+      }
+      Sleep(kRestartPollMs);
+    }
     if (service == NULL) {
       const DWORD error_code = GetLastError();
       CloseServiceHandle(service_manager);
       throw ServiceControlException("Failed to create the service", error_code);
-    }
-  } else {
-    // Attempt to re-configure existing service
-    if (!ChangeServiceConfig(service, SERVICE_WIN32_OWN_PROCESS, SERVICE_DEMAND_START, SERVICE_ERROR_NORMAL,
-                             args.executable_and_args.c_str(), NULL, NULL, args.dependencies.c_str(), NULL, NULL,
-                             &service_name_[0])) {
-      const DWORD error_code = GetLastError();
-      CloseServiceHandle(service);
-      CloseServiceHandle(service_manager);
-      throw ServiceControlException("Failed to re-configure the service", error_code);
     }
   }
 
