@@ -21,6 +21,15 @@ constexpr DWORD kRestartPollMs = 100;
 constexpr DWORD kStopRetryMs = kRestartTimeoutMs - kMinStopMs - 2 * kRestartPollMs;
 static_assert(kStartWaitMs < kStopRetryMs);
 
+// How long Create waits for a deleted service to go before creating it again.
+constexpr DWORD kRecreateWaitMs = 2000;
+
+SC_HANDLE CreateNew(SC_HANDLE service_manager, const std::wstring &name, const CreateArgs &args) {
+  return CreateService(service_manager, name.c_str(), name.c_str(), SERVICE_ALL_ACCESS, SERVICE_WIN32_OWN_PROCESS,
+                       SERVICE_DEMAND_START, SERVICE_ERROR_NORMAL, args.executable_and_args.c_str(), NULL, NULL,
+                       args.dependencies.c_str(), NULL, NULL);
+}
+
 // Reason first: analytics keep only the start of the message.
 std::string NotRestarted(const std::string &reason) {
   return reason + ", so the tunnel service could not be restarted with the new config";
@@ -46,35 +55,40 @@ void ServiceControl::Create(CreateArgs args) {
   // Attempt to open and re-configure existing service by name.
   // Otherwise create a new one.
   SC_HANDLE service = OpenService(service_manager, &service_name_[0], SERVICE_ALL_ACCESS);
+  if (service != NULL &&
+      !ChangeServiceConfig(service, SERVICE_WIN32_OWN_PROCESS, SERVICE_DEMAND_START, SERVICE_ERROR_NORMAL,
+                           args.executable_and_args.c_str(), NULL, NULL, args.dependencies.c_str(), NULL, NULL,
+                           &service_name_[0])) {
+    const DWORD error_code = GetLastError();
+    // SCM still has the service but its registry key is gone, so nothing short of a new service works.
+    if (error_code != ERROR_FILE_NOT_FOUND) {
+      CloseServiceHandle(service);
+      CloseServiceHandle(service_manager);
+      throw ServiceControlException("Failed to re-configure the service", error_code);
+    }
+    if (!DeleteService(service)) {
+      const DWORD delete_error = GetLastError();
+      CloseServiceHandle(service);
+      CloseServiceHandle(service_manager);
+      throw ServiceControlException("Failed to delete the service its registry key is gone from", delete_error);
+    }
+    CloseServiceHandle(service);
+    service = NULL;
+  }
+
   if (service == NULL) {
-    // Create a new service
-    service = CreateService(service_manager,                   // SCM database
-                            &service_name_[0],                 // name of service
-                            &service_name_[0],                 // service name to display
-                            SERVICE_ALL_ACCESS,                // desired access
-                            SERVICE_WIN32_OWN_PROCESS,         // service type
-                            SERVICE_DEMAND_START,              // start type
-                            SERVICE_ERROR_NORMAL,              // error control type
-                            args.executable_and_args.c_str(),  // path to service's binary
-                            NULL,                              // no load ordering group
-                            NULL,                              // no tag identifier
-                            args.dependencies.c_str(),
-                            NULL,  // LocalSystem account
-                            NULL);
+    service = CreateNew(service_manager, service_name_, args);
+    // Another handle, such as the status observer's, keeps a deleted service until it is closed.
+    for (DWORD waited = 0; service == NULL && GetLastError() == ERROR_SERVICE_MARKED_FOR_DELETE &&
+                           waited < kRecreateWaitMs;
+         waited += kRestartPollMs) {
+      Sleep(kRestartPollMs);
+      service = CreateNew(service_manager, service_name_, args);
+    }
     if (service == NULL) {
       const DWORD error_code = GetLastError();
       CloseServiceHandle(service_manager);
       throw ServiceControlException("Failed to create the service", error_code);
-    }
-  } else {
-    // Attempt to re-configure existing service
-    if (!ChangeServiceConfig(service, SERVICE_WIN32_OWN_PROCESS, SERVICE_DEMAND_START, SERVICE_ERROR_NORMAL,
-                             args.executable_and_args.c_str(), NULL, NULL, args.dependencies.c_str(), NULL, NULL,
-                             &service_name_[0])) {
-      const DWORD error_code = GetLastError();
-      CloseServiceHandle(service);
-      CloseServiceHandle(service_manager);
-      throw ServiceControlException("Failed to re-configure the service", error_code);
     }
   }
 
