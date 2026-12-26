@@ -55,10 +55,9 @@ void ServiceControl::Create(CreateArgs args) {
   // Attempt to open and re-configure existing service by name.
   // Otherwise create a new one.
   SC_HANDLE service = OpenService(service_manager, &service_name_[0], SERVICE_ALL_ACCESS);
-  if (service != NULL &&
-      !ChangeServiceConfig(service, SERVICE_WIN32_OWN_PROCESS, SERVICE_DEMAND_START, SERVICE_ERROR_NORMAL,
-                           args.executable_and_args.c_str(), NULL, NULL, args.dependencies.c_str(), NULL, NULL,
-                           &service_name_[0])) {
+  if (service != NULL && !ChangeServiceConfig(service, SERVICE_WIN32_OWN_PROCESS, SERVICE_DEMAND_START,
+                                              SERVICE_ERROR_NORMAL, args.executable_and_args.c_str(), NULL, NULL,
+                                              args.dependencies.c_str(), NULL, NULL, &service_name_[0])) {
     const DWORD error_code = GetLastError();
     // SCM still has the service but its registry key is gone, so nothing short of a new service works.
     if (error_code != ERROR_FILE_NOT_FOUND) {
@@ -79,8 +78,8 @@ void ServiceControl::Create(CreateArgs args) {
   if (service == NULL) {
     service = CreateNew(service_manager, service_name_, args);
     // Another handle, such as the status observer's, keeps a deleted service until it is closed.
-    for (DWORD waited = 0; service == NULL && GetLastError() == ERROR_SERVICE_MARKED_FOR_DELETE &&
-                           waited < kRecreateWaitMs;
+    for (DWORD waited = 0;
+         service == NULL && GetLastError() == ERROR_SERVICE_MARKED_FOR_DELETE && waited < kRecreateWaitMs;
          waited += kRestartPollMs) {
       Sleep(kRestartPollMs);
       service = CreateNew(service_manager, service_name_, args);

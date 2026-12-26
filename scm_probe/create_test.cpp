@@ -72,6 +72,54 @@ bool CreateSucceeds(ServiceControl &control, DWORD *took_ms) {
   }
 }
 
+// Run with --service, this exe is a service that stays up until it is told to stop.
+SERVICE_STATUS_HANDLE g_status_handle = nullptr;
+HANDLE g_stop_event = nullptr;
+
+void Report(DWORD state) {
+  SERVICE_STATUS status = {SERVICE_WIN32_OWN_PROCESS, state, state == SERVICE_RUNNING ? SERVICE_ACCEPT_STOP : 0u};
+  SetServiceStatus(g_status_handle, &status);
+}
+
+DWORD WINAPI OnControl(DWORD control, DWORD, void *, void *) {
+  if (control == SERVICE_CONTROL_STOP) {
+    Report(SERVICE_STOP_PENDING);
+    SetEvent(g_stop_event);
+  }
+  return NO_ERROR;
+}
+
+void WINAPI ServiceMain(DWORD, wchar_t **) {
+  g_status_handle = RegisterServiceCtrlHandlerExW(L"", &OnControl, nullptr);
+  g_stop_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  Report(SERVICE_RUNNING);
+  WaitForSingleObject(g_stop_event, INFINITE);
+  Report(SERVICE_STOPPED);
+}
+
+std::wstring SelfAsService() {
+  wchar_t path[MAX_PATH];
+  GetModuleFileNameW(nullptr, path, MAX_PATH);
+  return std::wstring(L"\"") + path + L"\" --service";
+}
+
+bool WaitForState(const wchar_t *name, DWORD state, DWORD ms) {
+  SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_ALL_ACCESS);
+  SC_HANDLE s = OpenServiceW(scm, name, SERVICE_QUERY_STATUS);
+  SERVICE_STATUS status = {};
+  bool reached = false;
+  for (DWORD waited = 0; s && waited <= ms; waited += 100) {
+    if (QueryServiceStatus(s, &status) && status.dwCurrentState == state) {
+      reached = true;
+      break;
+    }
+    Sleep(100);
+  }
+  if (s) CloseServiceHandle(s);
+  CloseServiceHandle(scm);
+  return reached;
+}
+
 class RecordingSink : public flutter::EventSink<flutter::EncodableValue> {
  public:
   std::atomic<int> events{0};
@@ -131,12 +179,72 @@ void TheObserverFollowsTheRecreatedService() {
   Check(on_start + on_delete > 0, "observer watches the new service");
 }
 
+void RecreatesARunningServiceWhoseKeyIsGone() {
+  std::printf("\nrecreates a running service whose registry key is gone\n");
+  ServiceControl control(L"CreateTestC");
+  CreateArgs args = Args();
+  args.executable_and_args = SelfAsService();
+  try {
+    control.Create(args);
+  } catch (const std::exception &e) {
+    std::printf("  Create threw: %s\n", e.what());
+  }
+  SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_ALL_ACCESS);
+  SC_HANDLE s = OpenServiceW(scm, L"CreateTestC", SERVICE_START);
+  Check(StartServiceW(s, 0, nullptr) != FALSE, "service started");
+  CloseServiceHandle(s);
+  CloseServiceHandle(scm);
+  Check(WaitForState(L"CreateTestC", SERVICE_RUNNING, 3000), "service running");
+  DeleteKey(L"CreateTestC");
+  const DWORD began = GetTickCount();
+  bool created = true;
+  try {
+    control.Create(args);
+  } catch (const std::exception &e) {
+    created = false;
+    std::printf("  Create threw: %s\n", e.what());
+  }
+  std::printf("  Create took %lu ms\n", GetTickCount() - began);
+  Check(created, "Create on the running keyless service");
+  Check(Readable(L"CreateTestC"), "service readable again");
+  Remove(L"CreateTestC");
+}
+
+void RetriesAServiceAnEarlierAttemptLeftDeleted() {
+  std::printf("\nretries a service an earlier attempt deleted while another handle holds it\n");
+  ServiceControl control(L"CreateTestD");
+  DWORD took = 0;
+  Check(CreateSucceeds(control, &took), "first Create");
+  DeleteKey(L"CreateTestD");
+  SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_ALL_ACCESS);
+  SC_HANDLE held = OpenServiceW(scm, L"CreateTestD", SERVICE_QUERY_STATUS);
+  Check(!CreateSucceeds(control, &took), "Create fails while the handle is held");
+  std::printf("  took %lu ms\n", took);
+  std::thread release([&] {
+    Sleep(500);
+    CloseServiceHandle(held);
+  });
+  const bool created = CreateSucceeds(control, &took);
+  release.join();
+  CloseServiceHandle(scm);
+  std::printf("  retry took %lu ms\n", took);
+  Check(created, "retry once the handle is closed");
+  Check(Readable(L"CreateTestD"), "service readable again");
+  Remove(L"CreateTestD");
+}
+
 }  // namespace
 
-int main() {
+int wmain(int argc, wchar_t **argv) {
+  if (argc > 1 && std::wstring(argv[1]) == L"--service") {
+    SERVICE_TABLE_ENTRYW table[] = {{const_cast<wchar_t *>(L""), &ServiceMain}, {nullptr, nullptr}};
+    return StartServiceCtrlDispatcherW(table) ? 0 : 1;
+  }
   setvbuf(stdout, nullptr, _IONBF, 0);
   RecreatesAServiceWhoseKeyIsGone();
   TheObserverFollowsTheRecreatedService();
+  RecreatesARunningServiceWhoseKeyIsGone();
+  RetriesAServiceAnEarlierAttemptLeftDeleted();
   std::printf("\n%d failure(s)\n", g_failures);
   return g_failures == 0 ? 0 : 1;
 }
