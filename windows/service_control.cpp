@@ -21,15 +21,6 @@ constexpr DWORD kRestartPollMs = 100;
 constexpr DWORD kStopRetryMs = kRestartTimeoutMs - kMinStopMs - 2 * kRestartPollMs;
 static_assert(kStartWaitMs < kStopRetryMs);
 
-// How long Create waits for a deleted service to go before creating it again.
-constexpr DWORD kRecreateWaitMs = 2000;
-
-SC_HANDLE CreateNew(SC_HANDLE service_manager, const std::wstring &name, const CreateArgs &args) {
-  return CreateService(service_manager, name.c_str(), name.c_str(), SERVICE_ALL_ACCESS, SERVICE_WIN32_OWN_PROCESS,
-                       SERVICE_DEMAND_START, SERVICE_ERROR_NORMAL, args.executable_and_args.c_str(), NULL, NULL,
-                       args.dependencies.c_str(), NULL, NULL);
-}
-
 // Reason first: analytics keep only the start of the message.
 std::string NotRestarted(const std::string &reason) {
   return reason + ", so the tunnel service could not be restarted with the new config";
@@ -46,6 +37,7 @@ ServiceControlException::ServiceControlException(const std::string &msg, DWORD e
     : reason_(msg), error_code_(errc), refused_starting_(starting), message_(ErrorWithCode(msg.c_str(), errc)) {}
 
 void ServiceControl::Create(CreateArgs args) {
+  const DWORD create_began = GetTickCount();
   SC_HANDLE service_manager = OpenSCManager(NULL, NULL, SC_MANAGER_ALL_ACCESS);
   if (service_manager == NULL) {
     const DWORD error_code = GetLastError();
@@ -65,18 +57,15 @@ void ServiceControl::Create(CreateArgs args) {
       CloseServiceHandle(service_manager);
       throw ServiceControlException("Failed to re-configure the service", error_code);
     }
-    DWORD delete_error = ERROR_SUCCESS;
     try {
       // A running service is only removed once it stops.
-      Stop(kRestartTimeoutMs, kRestartPollMs, kMinStopMs);
-      if (!DeleteService(service)) {
-        delete_error = GetLastError();
-      }
+      StopForRestart(create_began);
     } catch (...) {
       CloseServiceHandle(service);
       CloseServiceHandle(service_manager);
       throw;
     }
+    const DWORD delete_error = DeleteService(service) ? ERROR_SUCCESS : GetLastError();
     CloseServiceHandle(service);
     service = NULL;
     if (delete_error != ERROR_SUCCESS && delete_error != ERROR_SERVICE_MARKED_FOR_DELETE) {
@@ -86,13 +75,26 @@ void ServiceControl::Create(CreateArgs args) {
   }
 
   if (service == NULL) {
-    service = CreateNew(service_manager, service_name_, args);
     // Another handle, such as the status observer's, keeps a deleted service until it is closed.
-    for (DWORD waited = 0;
-         service == NULL && GetLastError() == ERROR_SERVICE_MARKED_FOR_DELETE && waited < kRecreateWaitMs;
-         waited += kRestartPollMs) {
+    for (;;) {
+      service = CreateService(service_manager,                   // SCM database
+                              &service_name_[0],                 // name of service
+                              &service_name_[0],                 // service name to display
+                              SERVICE_ALL_ACCESS,                // desired access
+                              SERVICE_WIN32_OWN_PROCESS,         // service type
+                              SERVICE_DEMAND_START,              // start type
+                              SERVICE_ERROR_NORMAL,              // error control type
+                              args.executable_and_args.c_str(),  // path to service's binary
+                              NULL,                              // no load ordering group
+                              NULL,                              // no tag identifier
+                              args.dependencies.c_str(),
+                              NULL,  // LocalSystem account
+                              NULL);
+      if (service != NULL || GetLastError() != ERROR_SERVICE_MARKED_FOR_DELETE ||
+          GetTickCount() - create_began >= kRestartTimeoutMs) {
+        break;
+      }
       Sleep(kRestartPollMs);
-      service = CreateNew(service_manager, service_name_, args);
     }
     if (service == NULL) {
       const DWORD error_code = GetLastError();
