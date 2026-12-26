@@ -59,20 +59,30 @@ void ServiceControl::Create(CreateArgs args) {
                                               SERVICE_ERROR_NORMAL, args.executable_and_args.c_str(), NULL, NULL,
                                               args.dependencies.c_str(), NULL, NULL, &service_name_[0])) {
     const DWORD error_code = GetLastError();
-    // SCM still has the service but its registry key is gone, so nothing short of a new service works.
-    if (error_code != ERROR_FILE_NOT_FOUND) {
+    // SCM still lists the service but its registry key is gone (2), or an earlier connect deleted it (1072).
+    if (error_code != ERROR_FILE_NOT_FOUND && error_code != ERROR_SERVICE_MARKED_FOR_DELETE) {
       CloseServiceHandle(service);
       CloseServiceHandle(service_manager);
       throw ServiceControlException("Failed to re-configure the service", error_code);
     }
-    if (!DeleteService(service)) {
-      const DWORD delete_error = GetLastError();
+    DWORD delete_error = ERROR_SUCCESS;
+    try {
+      // A running service is only removed once it stops.
+      Stop(kRestartTimeoutMs, kRestartPollMs, kMinStopMs);
+      if (!DeleteService(service)) {
+        delete_error = GetLastError();
+      }
+    } catch (...) {
       CloseServiceHandle(service);
       CloseServiceHandle(service_manager);
-      throw ServiceControlException("Failed to delete the service its registry key is gone from", delete_error);
+      throw;
     }
     CloseServiceHandle(service);
     service = NULL;
+    if (delete_error != ERROR_SUCCESS && delete_error != ERROR_SERVICE_MARKED_FOR_DELETE) {
+      CloseServiceHandle(service_manager);
+      throw ServiceControlException("Failed to delete the service its registry key is gone from", delete_error);
+    }
   }
 
   if (service == NULL) {
