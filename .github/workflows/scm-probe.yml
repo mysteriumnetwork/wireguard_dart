@@ -15,4 +15,4 @@ jobs:
       - run: |
           cmake -S scm_probe -B build
           cmake --build build --config Release
-      - run: build/Release/scm_probe.exe
+      - run: build/Release/create_test.exe
