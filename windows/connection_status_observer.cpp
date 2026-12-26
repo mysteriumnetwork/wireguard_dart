@@ -61,9 +61,10 @@ void ConnectionStatusObserver::StartObservingThreadProc(SC_HANDLE service_manage
   s_notify.pfnNotifyCallback = &ServiceNotifyCallback;
   s_notify.pContext = static_cast<void*>(this);
   while (!m_watch_thread_stop.load()) {
+    // Delete pending wakes the loop so it lets go of a service Create deletes, which keeps it until then.
     if (NotifyServiceStatusChange(service,
                                   SERVICE_NOTIFY_RUNNING | SERVICE_NOTIFY_START_PENDING | SERVICE_NOTIFY_STOPPED |
-                                      SERVICE_NOTIFY_STOP_PENDING,
+                                      SERVICE_NOTIFY_STOP_PENDING | SERVICE_NOTIFY_DELETE_PENDING,
                                   &s_notify) == ERROR_SUCCESS) {
       ::SleepEx(INFINITE, true);
     } else {

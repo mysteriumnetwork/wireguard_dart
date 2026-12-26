@@ -91,7 +91,8 @@ void Watch(SC_HANDLE service_manager, SC_HANDLE service) {
   notify.pfnNotifyCallback = &OnNotify;
   for (;;) {
     const DWORD result = NotifyServiceStatusChange(
-        service, SERVICE_NOTIFY_RUNNING | SERVICE_NOTIFY_START_PENDING | SERVICE_NOTIFY_STOPPED | SERVICE_NOTIFY_STOP_PENDING,
+        service, SERVICE_NOTIFY_RUNNING | SERVICE_NOTIFY_START_PENDING | SERVICE_NOTIFY_STOPPED | SERVICE_NOTIFY_STOP_PENDING |
+                     SERVICE_NOTIFY_DELETE_PENDING,
         &notify);
     if (result != ERROR_SUCCESS) {
       g_watcher_status = result;
@@ -133,7 +134,8 @@ void RecreatesItWhileTheObserverHoldsAHandle() {
   Check(created, "Create on the keyless service");
   Check(Readable(L"CreateTestB"), "service readable again");
   for (int i = 0; i < 50 && !g_watcher_done; ++i) Sleep(100);
-  std::printf("  observer ended: %s, last status %lu\n", g_watcher_done ? "yes" : "no", g_watcher_status.load());
+  std::printf("  observer last status %lu\n", g_watcher_status.load());
+  Check(g_watcher_done, "observer let go of the deleted service");
   if (g_watcher_done) {
     watcher.join();
   } else {
