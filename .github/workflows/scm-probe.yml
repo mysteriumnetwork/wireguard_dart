@@ -1,0 +1,18 @@
+name: SCM probe
+
+on:
+  push:
+    branches:
+      - test/scm-missing-key
+
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmd /c ver
+      - run: |
+          cmake -S scm_probe -B build
+          cmake --build build --config Release
+      - run: build/Release/scm_probe.exe
