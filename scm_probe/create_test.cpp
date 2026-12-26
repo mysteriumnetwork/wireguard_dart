@@ -134,6 +134,7 @@ void TheObserverFollowsTheRecreatedService() {
 }  // namespace
 
 int main() {
+  setvbuf(stdout, nullptr, _IONBF, 0);
   RecreatesAServiceWhoseKeyIsGone();
   TheObserverFollowsTheRecreatedService();
   std::printf("\n%d failure(s)\n", g_failures);
