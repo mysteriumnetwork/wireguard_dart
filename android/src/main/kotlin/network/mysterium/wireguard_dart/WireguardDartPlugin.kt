@@ -39,7 +39,7 @@ class WireguardDartPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, Acti
     private var activity: Activity? = null
     private var tunnel: WireguardTunnel? = null
     private var tunnelName: String? = null
-    private var permissionsResultCallback: MethodChannel.Result? = null
+    private val consent = PendingConsent<MethodChannel.Result>()
 
     private var activityBinding: ActivityPluginBinding? = null
 
@@ -106,16 +106,18 @@ class WireguardDartPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, Acti
 
     override fun onDetachedFromActivityForConfigChanges() {
         activityBinding?.removeRequestPermissionsResultListener(notificationPermissionManager)
+        activityBinding?.removeActivityResultListener(this)
+        activityBinding = null
         activity = null
+        // Not held across a detach: a result lost in it would refuse every later setupTunnel().
+        consent.take()?.let { setupFailed(it, "Activity detached during consent") }
     }
 
-    override fun onReattachedToActivityForConfigChanges(activityPluginBinding: ActivityPluginBinding) {
-        activity = activityPluginBinding.activity
-    }
+    // The new binding has none of the old one's listeners.
+    override fun onReattachedToActivityForConfigChanges(binding: ActivityPluginBinding) =
+        onAttachedToActivity(binding)
 
-    override fun onDetachedFromActivity() {
-        activity = null
-    }
+    override fun onDetachedFromActivity() = onDetachedFromActivityForConfigChanges()
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
         // Forward activity result to NotificationPermissionManager
@@ -128,11 +130,11 @@ class WireguardDartPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, Acti
         // Existing VPN permission handling
         if (requestCode == PERMISSIONS_REQUEST_CODE) {
             havePermission = resultCode == Activity.RESULT_OK
-            permissionsResultCallback?.let { callback ->
+            consent.take()?.let { callback ->
                 if (havePermission) {
                     flutterSuccess(callback, null)
                 } else {
-                    flutterError(callback, "err_setup_tunnel", "Permissions are not given")
+                    setupFailed(callback, "Permissions are not given")
                 }
             }
             return true
@@ -153,6 +155,9 @@ class WireguardDartPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, Acti
     private fun flutterError(result: MethodChannel.Result, errorCode: String, errorMessage: String?) {
         scope.launch(Dispatchers.Main) { result.error(errorCode, errorMessage, null) }
     }
+
+    private fun setupFailed(result: MethodChannel.Result, message: String) =
+        flutterError(result, "err_setup_tunnel", message)
 
     private fun flutterNotImplemented(result: MethodChannel.Result) {
         scope.launch(Dispatchers.Main) { result.notImplemented() }
@@ -195,14 +200,32 @@ class WireguardDartPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, Acti
     }
 
     private fun setupTunnel(tunnelName: String, result: MethodChannel.Result) {
-        scope.launch(Dispatchers.IO) {
-            if (Tunnel.isNameInvalid(tunnelName)) {
-                flutterError(result, "Tunnel name is invalid")
-                return@launch
-            }
-            permissionsResultCallback = result
-            checkPermission()
+        if (Tunnel.isNameInvalid(tunnelName)) {
+            flutterError(result, "Tunnel name is invalid")
+            return
+        }
+        val intent = consentIntent()
+        if (intent == null) {
             initTunnel(tunnelName)
+            flutterSuccess(result, null)
+            return
+        }
+        val host = activity ?: run {
+            setupFailed(result, "Activity is not attached")
+            return
+        }
+        // One dialog at a time: a second would answer one call twice and leave the other waiting.
+        if (!consent.hold(result)) {
+            setupFailed(result, "A consent dialog is already open")
+            return
+        }
+        // After hold(): a refused call must not rename the tunnel the waiting one set up.
+        initTunnel(tunnelName)
+        try {
+            host.startActivityForResult(intent, PERMISSIONS_REQUEST_CODE)
+        } catch (e: Exception) {
+            val message = "Could not open the consent dialog: ${e.message}"
+            consent.take()?.let { setupFailed(it, message) }
         }
     }
 
@@ -215,14 +238,13 @@ class WireguardDartPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, Acti
     }
 
     private fun checkTunnelConfiguration(tunnelName: String, result: MethodChannel.Result) {
-        // Consent is per-app, so the application context answers this as well as
-        // the activity does — and prepare() throws on a null one, which happens
-        // whenever the plugin is detached from the activity.
-        val intent = GoBackend.VpnService.prepare(activity ?: context)
-        havePermission = intent == null
-        if (havePermission) initTunnel(tunnelName)
+        if (consentIntent() == null) initTunnel(tunnelName)
         flutterSuccess(result, havePermission)
     }
+
+    // Consent is per-app, so the application context answers it while no activity is attached.
+    private fun consentIntent(): Intent? =
+        GoBackend.VpnService.prepare(activity ?: context).also { havePermission = it == null }
 
     private fun connect(cfg: String, result: MethodChannel.Result) {
         val tunnelName = tunnelName ?: run {
@@ -317,15 +339,7 @@ class WireguardDartPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, Acti
             "\"latestHandshake\":$latestHandshake}"
 
     private fun checkPermission() {
-        // Showing the consent dialog still needs the activity; reading the
-        // current state does not, and must not throw when it is gone.
-        val intent = GoBackend.VpnService.prepare(activity ?: context)
-        if (intent != null) {
-            havePermission = false
-            activity?.startActivityForResult(intent, PERMISSIONS_REQUEST_CODE)
-        } else {
-            havePermission = true
-        }
+        consentIntent()?.let { activity?.startActivityForResult(it, PERMISSIONS_REQUEST_CODE) }
     }
 
     private fun status(result: MethodChannel.Result) {
