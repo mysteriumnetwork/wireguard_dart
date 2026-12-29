@@ -296,6 +296,9 @@ in `example/ios/RunnerTests` and `example/macos/RunnerTests`.
 CI runs all of these tests on every PR, installing the SDK from `.fvmrc` so it matches the exact pin
 in `pubspec.yaml`.
 
+`windows/lib/wireguard_svc` has the tunnel service as an executable. The file `SOURCE` beside it says
+what it is built from and how; CI builds it again and compares.
+
 ## Releasing
 
 - Open a PR with the proposed changes:

@@ -73,6 +73,29 @@ jobs:
         working-directory: example
         run: flutter test integration_test -d windows
 
+  # The tunnel service is in the repository as an executable, so show that it is what it says.
+  windows-service:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v3
+      - name: Read what it is built from
+        id: source
+        run: sed -n 's/^commit  *//p' windows/lib/wireguard_svc/SOURCE | sed 's/^/commit=/' >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v3
+        with:
+          repository: mysteriumnetwork/wireguard_svc
+          ref: ${{ steps.source.outputs.commit }}
+          path: wireguard_svc
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: wireguard_svc/go.mod
+          cache-dependency-path: wireguard_svc/go.sum
+      - name: Build it again and compare
+        run: |
+          (cd wireguard_svc && go run github.com/magefile/mage build)
+          cmp wireguard_svc/build/amd64/wireguard_svc.exe windows/lib/wireguard_svc/amd64/wireguard_svc.exe
+
   apple:
     runs-on: macos-latest
     timeout-minutes: 45
