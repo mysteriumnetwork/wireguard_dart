@@ -33,6 +33,8 @@ class ConnectionStatusObserver : public flutter::StreamHandler<flutter::Encodabl
   std::thread watch_thread;
   std::atomic_bool m_watch_thread_stop;
   std::atomic_bool m_running;
+  // Whether the service was seen starting or running since it last stopped. For the watch thread only.
+  bool m_seen_up = false;
   std::wstring m_service_name;
 };
 

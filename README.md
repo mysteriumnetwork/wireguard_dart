@@ -61,8 +61,11 @@ await wireguard.setupTunnel(
   win32ServiceName: 'ExampleVPNTunnel',
 );
 
-// Watch the tunnel state.
-wireguard.statusStream().listen((status) => print('tunnel: $status'));
+// Watch the tunnel state. On Windows an error says why a tunnel stopped by itself.
+wireguard.statusStream().listen(
+  (status) => print('tunnel: $status'),
+  onError: (Object error) => print('tunnel failed: $error'),
+);
 
 // Connect with a wg-quick style configuration.
 await wireguard.connect(cfg: wgQuickConfig);
@@ -224,7 +227,7 @@ including the seconds + nanoseconds handshake fields. Notes worth knowing:
 | `connect({cfg})` | Starts the tunnel from a wg-quick style configuration |
 | `disconnect()` | Stops the tunnel |
 | `status()` | One-shot `ConnectionStatus` |
-| `statusStream()` | Distinct `ConnectionStatus` updates |
+| `statusStream()` | Distinct `ConnectionStatus` updates. On Windows also an error `SERVICE_FAILED`, before `disconnected`, if the tunnel service stopped by itself; the stream goes on after it |
 | `checkTunnelConfiguration({bundleId, tunnelName})` | Whether a tunnel configuration already exists |
 | `removeTunnelConfiguration({bundleId, tunnelName})` | Deletes the tunnel configuration |
 | `getTunnelStatistics()` | Live byte counters and last handshake |

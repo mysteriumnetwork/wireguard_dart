@@ -8,6 +8,19 @@
 #include "connection_status.h"
 namespace wireguard_dart {
 
+namespace {
+// Why a service stopped by itself, empty if it was told to.
+std::string FailureOf(const SERVICE_STATUS_PROCESS& status) {
+  if (status.dwWin32ExitCode == NO_ERROR) {
+    return "";
+  }
+  if (status.dwWin32ExitCode == ERROR_SERVICE_SPECIFIC_ERROR) {
+    return "The tunnel service stopped with its own error " + std::to_string(status.dwServiceSpecificExitCode);
+  }
+  return "The tunnel service stopped with Windows error " + std::to_string(status.dwWin32ExitCode);
+}
+}  // namespace
+
 ConnectionStatusObserver::ConnectionStatusObserver() {}
 
 ConnectionStatusObserver::~ConnectionStatusObserver() { Shutdown(); }
@@ -58,6 +71,7 @@ void ConnectionStatusObserver::Shutdown() {
 }
 
 void ConnectionStatusObserver::StartObservingThreadProc(SC_HANDLE service_manager, SC_HANDLE service) {
+  m_seen_up = false;
   SERVICE_NOTIFY s_notify = {0};
   s_notify.dwVersion = SERVICE_NOTIFY_STATUS_CHANGE;
   s_notify.pfnNotifyCallback = &ServiceNotifyCallback;
@@ -94,7 +108,16 @@ void CALLBACK ConnectionStatusObserver::ServiceNotifyCallback(void* ptr) {
   auto service_status = &serviceNotify->ServiceStatus;
   auto status = ConnectionStatusFromWinSvcState(service_status->dwCurrentState);
 
+  // Windows remembers how a service ended, so the first look can find a failure from before, or that a new service
+  // has not been started yet.
+  const std::string failure =
+      status == ConnectionStatus::disconnected && instance->m_seen_up ? FailureOf(*service_status) : "";
+  instance->m_seen_up = status != ConnectionStatus::disconnected;
+
   if (instance->sink_) {
+    if (!failure.empty()) {
+      instance->sink_->Error("SERVICE_FAILED", failure);
+    }
     instance->sink_->Success(flutter::EncodableValue(ConnectionStatusToString(status)));
   }
 }
