@@ -23,6 +23,7 @@ WireGuardKit on Apple platforms, `com.wireguard.android:tunnel` on Android, and 
 | Key generation | ✅ | ✅ | ✅ | ✅ | ❌ |
 | Tunnel configuration check / removal | ✅ | ✅ | ✅ | ✅ | ❌ |
 | Tunnel statistics | ✅ | ✅ | ✅ | ✅ | ❌ |
+| Split tunneling by app | ✅ | ❌ | ❌ | ✅ from Windows 11 24H2 | ❌ |
 | Notification permission helpers | ✅ | n/a | n/a | n/a | ❌ |
 
 Linux ships a stub plugin that answers only `getPlatformVersion`; every other method throws
@@ -181,6 +182,34 @@ which waits for the service process to register with Windows, come on top. Windo
 single `StartService` or `ControlService` call for up to 30 seconds while any service, this one
 included, is slow to answer a control. So on a slow machine or with a hung service `connect()` can
 still block for longer than the 5 seconds after which Windows marks the window Not Responding.
+
+## Split tunneling
+
+A tunnel can be for some apps only. One of two keys in the `[Interface]` section of the
+configuration says which; having both is an error:
+
+| Key | The listed apps | All other apps |
+| --- | --- | --- |
+| `ExcludedApplications` | skip the tunnel | use it |
+| `IncludedApplications` | use the tunnel | skip it |
+
+```
+[Interface]
+PrivateKey = ...
+Address = 10.99.0.2/32
+DNS = 10.99.0.1
+ExcludedApplications = com.example.bank, com.example.tv
+```
+
+- **Android** takes package names.
+- **Windows** takes the full paths of programs. A path with a `*` at its end covers all that begin
+  so, as in `C:\Program Files\Mozilla Firefox\*`. In a path, `,` is written `%2C`, `#` is `%23` and `%`
+  is `%25`; `Uri.encodeComponent` takes care of all of that. It needs Windows 11 24H2 or Windows
+  Server 2025. Where the service cannot do it, it stops again right after `connect()`, and
+  `statusStream()` reports `SERVICE_FAILED` with the service's own error 100.
+  [wireguard_svc](https://github.com/mysteriumnetwork/wireguard_svc#split-tunneling) has the details:
+  what the listed programs can still reach, how names are looked up, and which entries it refuses.
+- **iOS and macOS** refuse a configuration with one of the keys.
 
 ## Tunnel statistics
 

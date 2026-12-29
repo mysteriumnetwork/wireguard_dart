@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- windows: split tunneling. `ExcludedApplications` and `IncludedApplications` in the `[Interface]` section name programs that skip the tunnel, or that alone use it. It needs Windows 11 24H2 or Windows Server 2025 and no driver
 - windows: `statusStream()` reports an error `SERVICE_FAILED` with the service's exit code before `disconnected` if the tunnel service stopped by itself; the stream goes on after it. Listen with an `onError`
 - windows: `connect()` recreates the tunnel service when Windows still lists it but its registry key is gone, instead of failing with `Failed to re-configure the service (2)` on every attempt until a reboot
 - windows: the status observer lets go of a service when it is deleted, and starting it again after it stopped by itself no longer aborts the app
