@@ -1,6 +1,6 @@
 repository  https://github.com/mysteriumnetwork/wireguard_svc
-commit      d314007284df92538d82a003005075b35d64ecd9
+commit      c4181612e83c4dc3b5c4b5c9ab76dd98f4962d5f
 go          1.27.3
-sha256      140a2c97d7032ccb192c57213baa41a0f86c4cdff66bf68b05e0802ff8a486f7  amd64/wireguard_svc.exe
+sha256      db662afa03e778f254a9c65bdaf960e607596e74b9f3daa8a06b704870225939  amd64/wireguard_svc.exe
 
 Rebuild it there with: go run github.com/magefile/mage build
