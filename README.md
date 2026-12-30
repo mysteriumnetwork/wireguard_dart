@@ -183,6 +183,9 @@ single `StartService` or `ControlService` call for up to 30 seconds while any se
 included, is slow to answer a control. So on a slow machine or with a hung service `connect()` can
 still block for longer than the 5 seconds after which Windows marks the window Not Responding.
 
+If the configuration has `DNS`, Windows looks up names with those servers only while the tunnel is up,
+for all programs. See [wireguard_svc](https://github.com/mysteriumnetwork/wireguard_svc#names).
+
 ## Split tunneling
 
 A tunnel can be for some apps only. One of two keys in the `[Interface]` section of the
