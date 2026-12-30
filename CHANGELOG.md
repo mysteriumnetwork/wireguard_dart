@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- windows: split tunneling. `ExcludedApplications` and `IncludedApplications` in the `[Interface]` section name programs that skip the tunnel, or that alone use it. It needs Windows 11 24H2 or Windows Server 2025 and no driver
+- windows: a tunnel with `DNS` looks up names with those servers only, whatever is in `AllowedIPs`. Names that only a server in the local network knows are not found meanwhile, and none while the tunnel has no connection
+- windows: `statusStream()` reports an error `SERVICE_FAILED` with the service's exit code before `disconnected` if the tunnel service stopped by itself; the stream goes on after it. Listen with an `onError`
+- windows: the first `connect()` on a machine no longer fails now and then with Windows error 1053. The tunnel service gave up when Windows refused it the event log
 - windows: `connect()` recreates the tunnel service when Windows still lists it but its registry key is gone, instead of failing with `Failed to re-configure the service (2)` on every attempt until a reboot
 - windows: the status observer lets go of a service when it is deleted, and starting it again after it stopped by itself no longer aborts the app
 - windows: `connect()` restarts a tunnel service that is still running, starting or stopping, instead of failing with Windows error 1056 (`ERROR_SERVICE_ALREADY_RUNNING`), so the new configuration takes effect; the stop gets about 4 seconds, and is not sent with less than 0.5 seconds left

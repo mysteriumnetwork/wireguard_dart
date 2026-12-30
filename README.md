@@ -23,6 +23,7 @@ WireGuardKit on Apple platforms, `com.wireguard.android:tunnel` on Android, and 
 | Key generation | ✅ | ✅ | ✅ | ✅ | ❌ |
 | Tunnel configuration check / removal | ✅ | ✅ | ✅ | ✅ | ❌ |
 | Tunnel statistics | ✅ | ✅ | ✅ | ✅ | ❌ |
+| Split tunneling by app | ✅ | ❌ | ❌ | ✅ from Windows 11 24H2 | ❌ |
 | Notification permission helpers | ✅ | n/a | n/a | n/a | ❌ |
 
 Linux ships a stub plugin that answers only `getPlatformVersion`; every other method throws
@@ -61,8 +62,11 @@ await wireguard.setupTunnel(
   win32ServiceName: 'ExampleVPNTunnel',
 );
 
-// Watch the tunnel state.
-wireguard.statusStream().listen((status) => print('tunnel: $status'));
+// Watch the tunnel state. On Windows an error says why a tunnel stopped by itself.
+wireguard.statusStream().listen(
+  (status) => print('tunnel: $status'),
+  onError: (Object error) => print('tunnel failed: $error'),
+);
 
 // Connect with a wg-quick style configuration.
 await wireguard.connect(cfg: wgQuickConfig);
@@ -179,6 +183,37 @@ single `StartService` or `ControlService` call for up to 30 seconds while any se
 included, is slow to answer a control. So on a slow machine or with a hung service `connect()` can
 still block for longer than the 5 seconds after which Windows marks the window Not Responding.
 
+If the configuration has `DNS`, Windows looks up names with those servers only while the tunnel is up,
+for all programs. See [wireguard_svc](https://github.com/mysteriumnetwork/wireguard_svc#names).
+
+## Split tunneling
+
+A tunnel can be for some apps only. One of two keys in the `[Interface]` section of the
+configuration says which; having both is an error:
+
+| Key | The listed apps | All other apps |
+| --- | --- | --- |
+| `ExcludedApplications` | skip the tunnel | use it |
+| `IncludedApplications` | use the tunnel | skip it |
+
+```
+[Interface]
+PrivateKey = ...
+Address = 10.99.0.2/32
+DNS = 10.99.0.1
+ExcludedApplications = com.example.bank, com.example.tv
+```
+
+- **Android** takes package names.
+- **Windows** takes the full paths of programs. A path with a `*` at its end covers all that begin
+  so, as in `C:\Program Files\Mozilla Firefox\*`. In a path, `,` is written `%2C`, `#` is `%23` and `%`
+  is `%25`; `Uri.encodeComponent` takes care of all of that. It needs Windows 11 24H2 or Windows
+  Server 2025. Where the service cannot do it, it stops again right after `connect()`, and
+  `statusStream()` reports `SERVICE_FAILED` with the service's own error 100.
+  [wireguard_svc](https://github.com/mysteriumnetwork/wireguard_svc#split-tunneling) has the details:
+  what the listed programs can still reach, how names are looked up, and which entries it refuses.
+- **iOS and macOS** refuse a configuration with one of the keys.
+
 ## Tunnel statistics
 
 `getTunnelStatistics()` returns `TunnelStatistics?` — `totalDownload` (rx), `totalUpload` (tx) and
@@ -224,7 +259,7 @@ including the seconds + nanoseconds handshake fields. Notes worth knowing:
 | `connect({cfg})` | Starts the tunnel from a wg-quick style configuration |
 | `disconnect()` | Stops the tunnel |
 | `status()` | One-shot `ConnectionStatus` |
-| `statusStream()` | Distinct `ConnectionStatus` updates |
+| `statusStream()` | Distinct `ConnectionStatus` updates. On Windows also an error `SERVICE_FAILED`, before `disconnected`, if the tunnel service stopped by itself; the stream goes on after it |
 | `checkTunnelConfiguration({bundleId, tunnelName})` | Whether a tunnel configuration already exists |
 | `removeTunnelConfiguration({bundleId, tunnelName})` | Deletes the tunnel configuration |
 | `getTunnelStatistics()` | Live byte counters and last handshake |
@@ -263,6 +298,9 @@ in `example/ios/RunnerTests` and `example/macos/RunnerTests`.
 
 CI runs all of these tests on every PR, installing the SDK from `.fvmrc` so it matches the exact pin
 in `pubspec.yaml`.
+
+`windows/lib/wireguard_svc` has the tunnel service as an executable. The file `SOURCE` beside it says
+what it is built from and how; CI builds it again and compares.
 
 ## Releasing
 
