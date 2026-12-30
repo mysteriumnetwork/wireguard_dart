@@ -153,11 +153,14 @@ elevated — `connect()` calls `CreateService`. `wireguard_svc.exe`, `tunnel.dll
 are bundled and copied next to the app executable at build time. `nativeInit()` also stops and
 disables the `RemoteAccess` service, which conflicts with WireGuard routing.
 
+A service that is still starting refuses a stop, and its tunnel comes up. So `disconnect()` repeats
+the stop until the service takes it, for up to 15 seconds, and blocks the platform thread meanwhile.
+
 A running service keeps the configuration it was started with, so `connect()` first stops a tunnel
 service that is still running, starting or stopping, then starts it with the new configuration.
-`connect()` blocks the platform thread meanwhile, so this stop gets about 4 seconds. A service that
-is still starting after 2 of them is sent the stop anyway, and if it refuses, again until about 3.4
-seconds. If that is not enough, `connect()` fails with a `SERVICE_EXCEPTION` that names the reason:
+`connect()` blocks the platform thread meanwhile, so this stop gets about 4 seconds, and a refused one
+is repeated until about 3.3. If that is not enough, `connect()` fails with a `SERVICE_EXCEPTION` that
+names the reason:
 
 - `Service still stopping when the wait timed out`: the stop was sent and keeps going, so a later
   `connect()` usually succeeds.
