@@ -153,11 +153,16 @@ elevated — `connect()` calls `CreateService`. `wireguard_svc.exe`, `tunnel.dll
 are bundled and copied next to the app executable at build time. `nativeInit()` also stops and
 disables the `RemoteAccess` service, which conflicts with WireGuard routing.
 
+A service that is still starting refuses a stop, and its tunnel comes up. So `disconnect()` repeats
+the stop until the service takes it, for up to 15 seconds, and blocks the platform thread meanwhile.
+After that it fails with `Service still starting and refused the stop`. The tunnel can still come up
+then, so call it again. This can happen while an `Endpoint` is a name and DNS does not answer.
+
 A running service keeps the configuration it was started with, so `connect()` first stops a tunnel
 service that is still running, starting or stopping, then starts it with the new configuration.
-`connect()` blocks the platform thread meanwhile, so this stop gets about 4 seconds. A service that
-is still starting after 2 of them is sent the stop anyway, and if it refuses, again until about 3.4
-seconds. If that is not enough, `connect()` fails with a `SERVICE_EXCEPTION` that names the reason:
+`connect()` blocks the platform thread meanwhile, so this stop gets about 4 seconds, and a refused one
+is repeated until about 3.3. If that is not enough, `connect()` fails with a `SERVICE_EXCEPTION` that
+names the reason:
 
 - `Service still stopping when the wait timed out`: the stop was sent and keeps going, so a later
   `connect()` usually succeeds.
@@ -240,20 +245,24 @@ make init      # flutter pub get
 make generate  # build_runner (mockito mocks) + dart format
 make analyze   # flutter analyze
 make test      # flutter test
-make check     # format + analyze + test, as CI runs it
+make check     # format + analyze + test
 ```
 
 The Dart test suite covers the platform-interface contract, the method-channel dispatch (including
-which errors are swallowed and which propagate), the UAPI parser, and the models. Native code has
-no test target, so Swift and C++ changes are verified by building `example/`:
+which errors are swallowed and which propagate), the UAPI parser, and the models. The native code is
+compiled and tested through `example/`:
 
 ```bash
-cd example && flutter build ios --simulator --debug   # compiles the darwin plugin
-cd example && flutter build windows --debug           # compiles the Windows plugin
+cd example && flutter build ios --simulator --debug      # compiles the darwin plugin
+cd example && flutter build windows --debug              # compiles the Windows plugin
+cd example && flutter test integration_test -d windows   # runs it, in an elevated shell
 ```
 
-CI runs `pub get`, codegen and the test suite on every PR, installing the SDK from `.fvmrc` so it
-matches the exact pin in `pubspec.yaml`.
+The last one starts a real tunnel service. The Kotlin tests are in `android/src/test`, the Swift ones
+in `example/ios/RunnerTests` and `example/macos/RunnerTests`.
+
+CI runs all of these tests on every PR, installing the SDK from `.fvmrc` so it matches the exact pin
+in `pubspec.yaml`.
 
 ## Releasing
 

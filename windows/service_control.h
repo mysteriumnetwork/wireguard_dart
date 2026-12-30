@@ -43,13 +43,15 @@ class ServiceControl {
   void Create(CreateArgs args);
   // Restarts an instance that is still up, since it keeps the config it started with.
   void Start();
-  // Sends no stop when less than min_stop_ms of timeout_ms is left for it.
+  // Sends no stop when less than min_stop_ms of timeout_ms is left for it. A service that is still starting refuses it,
+  // and gets it again until then.
   void Stop(DWORD timeout_ms = kStopTimeoutMs, DWORD poll_ms = kStopPollMs, DWORD min_stop_ms = 0);
   void Disable();
   ConnectionStatus Status();
 
  private:
   bool TryStart();
+  void SendStop(DWORD timeout_ms, DWORD poll_ms, DWORD min_stop_ms);
   void StopForRestart(DWORD restart_began);
 };
 

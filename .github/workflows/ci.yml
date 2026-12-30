@@ -46,6 +46,33 @@ jobs:
           cd example && flutter build apk --debug
           cd android && ./gradlew :wireguard_dart:testDebugUnitTest
 
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v3
+
+      - name: Read the pinned Flutter version
+        id: pinned
+        shell: pwsh
+        run: |
+          $version = (Get-Content .fvmrc -Raw | ConvertFrom-Json).flutter
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ steps.pinned.outputs.version }}
+          channel: stable
+          cache: true
+
+      - run: flutter pub get
+
+      # The only place the C++ is compiled as an app compiles it (MSVC, /W4 /WX), and the only one
+      # where it runs, with the real tunnel service and driver.
+      - name: Build and test the example
+        working-directory: example
+        run: flutter test integration_test -d windows
+
   apple:
     runs-on: macos-latest
     timeout-minutes: 45

@@ -12,14 +12,11 @@ namespace {
 
 // The platform thread, which also runs Dart, blocks meanwhile; Windows marks the window hung at 5 s.
 constexpr DWORD kRestartTimeoutMs = 4000;
-// When a service that is still starting is sent the stop anyway.
-constexpr DWORD kStartWaitMs = 2000;
 // A stop with less left is not sent: it would take the tunnel down and still fail the connect.
 constexpr DWORD kMinStopMs = 500;
 constexpr DWORD kRestartPollMs = 100;
-// A refused stop is not repeated past this. One more poll of slack, as Sleep() overshoots.
-constexpr DWORD kStopRetryMs = kRestartTimeoutMs - kMinStopMs - 2 * kRestartPollMs;
-static_assert(kStartWaitMs < kStopRetryMs);
+// Between two tries of a stop that is refused.
+constexpr DWORD kRefusedPollMs = 100;
 
 // Reason first: analytics keep only the start of the message.
 std::string NotRestarted(const std::string &reason) {
@@ -168,26 +165,33 @@ bool ServiceControl::TryStart() {
 
 // Stops the instance still up, within kRestartTimeoutMs of restart_began.
 void ServiceControl::StopForRestart(DWORD restart_began) {
-  for (;;) {
-    try {
-      // A service still starting may refuse a stop, so let it finish first. A stuck one is sent the stop anyway.
-      while (Status() == ConnectionStatus::connecting && GetTickCount() - restart_began < kStartWaitMs) {
-        Sleep(kRestartPollMs);
-      }
-      const DWORD elapsed = GetTickCount() - restart_began;
-      Stop(elapsed < kRestartTimeoutMs ? kRestartTimeoutMs - elapsed : 0, kRestartPollMs, kMinStopMs);
-      return;
-    } catch (const ServiceControlException &e) {
-      // A service that refused because it is starting, perhaps only since the wait above, may accept the stop later.
-      if (!e.refused_starting() || GetTickCount() - restart_began >= kStopRetryMs) {
-        throw ServiceControlException(NotRestarted(e.reason()), e.error_code());
-      }
-    }
-    Sleep(kRestartPollMs);
+  const DWORD elapsed = GetTickCount() - restart_began;
+  try {
+    Stop(elapsed < kRestartTimeoutMs ? kRestartTimeoutMs - elapsed : 0, kRestartPollMs, kMinStopMs);
+  } catch (const ServiceControlException &e) {
+    throw ServiceControlException(NotRestarted(e.reason()), e.error_code());
   }
 }
 
 void ServiceControl::Stop(DWORD timeout_ms, DWORD poll_ms, DWORD min_stop_ms) {
+  const DWORD began = GetTickCount();
+  for (;;) {
+    const DWORD elapsed = GetTickCount() - began;
+    try {
+      SendStop(elapsed < timeout_ms ? timeout_ms - elapsed : 0, poll_ms, min_stop_ms);
+      return;
+    } catch (const ServiceControlException &e) {
+      // The tunnel would come up after all, so the stop is repeated until the start is over. Not with too little time
+      // left, which would hide the refusal. One more poll of slack, as Sleep() overshoots.
+      if (!e.refused_starting() || GetTickCount() - began + min_stop_ms + 2 * kRefusedPollMs >= timeout_ms) {
+        throw;
+      }
+    }
+    Sleep(kRefusedPollMs);
+  }
+}
+
+void ServiceControl::SendStop(DWORD timeout_ms, DWORD poll_ms, DWORD min_stop_ms) {
   const DWORD start_time = GetTickCount();
   SC_HANDLE service_manager = OpenSCManager(NULL, NULL, SC_MANAGER_ALL_ACCESS);
   if (service_manager == NULL) {
